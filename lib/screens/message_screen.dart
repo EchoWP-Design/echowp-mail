@@ -229,7 +229,7 @@ class _MessageViewState extends State<MessageView> {
   }
 
   /// Newsletter abbestellen: Kopfzeile (One-Click/Mail/Link), sonst Link im Text (Wortliste, dann KI).
-  /// Immer mit Rückfrage – bei verdächtigen Mails bzw. Spam mit Warnung.
+  /// Immer mit Rückfrage – bei verdächtigen Mails bzw. Spam mit Warnung; alternativ nur in Spam verschieben.
   Future<void> _unsubscribe(AppState s, MailDetail d) async {
     setState(() => _aiBusy = 'unsubscribe');
     UnsubOption? o;
@@ -256,7 +256,9 @@ class _MessageViewState extends State<MessageView> {
       UnsubMethod.mail => 'Es wird eine Abmelde-Mail an ${option.mailParts.$1} von deinem Konto gesendet.',
       UnsubMethod.web => 'Die Abmeldeseite wird im Browser geöffnet: ${option.host}. Dort ggf. noch bestätigen.',
     };
-    final go = await showDialog<bool>(
+    final inSpam = s.folder(d.item.accountId, d.item.folderPath)?.role == 'junk';
+    // 'unsub' = abmelden, 'spam' = nur in den Spam-Ordner (WEB.DE „Unerwünscht“) verschieben
+    final go = await showDialog<String>(
       context: context,
       builder: (ctx) => StatefulBuilder(
         builder: (ctx, setD) => AlertDialog(
@@ -289,17 +291,25 @@ class _MessageViewState extends State<MessageView> {
             ),
           ]),
           actions: [
-            TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Abbrechen')),
+            TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Abbrechen')),
+            if (!inSpam)
+              OutlinedButton.icon(
+                key: const ValueKey('unsubscribe-spam'),
+                onPressed: () => Navigator.pop(ctx, 'spam'),
+                icon: const Icon(Icons.report_outlined),
+                label: const Text('In Spam/Unerwünscht verschieben'),
+              ),
             FilledButton(
               key: const ValueKey('unsubscribe-confirm'),
-              onPressed: () => Navigator.pop(ctx, true),
+              onPressed: () => Navigator.pop(ctx, 'unsub'),
               child: Text(risky ? 'Trotzdem abmelden' : 'Abmelden'),
             ),
           ],
         ),
       ),
     );
-    if (go != true || !mounted) return;
+    if (go == null || !mounted) return;
+    if (go == 'spam') return _toSpam(s, d.item);
     setState(() => _aiBusy = 'unsubscribe');
     try {
       s.toast(await s.unsubscribe(d, option));

@@ -3066,6 +3066,52 @@ void main() {
       await _drain(tester);
     });
 
+    testWidgets('Handy: im Abbestellen-Dialog stattdessen nach „Unerwünscht“ verschieben', (tester) async {
+      tester.view.physicalSize = const Size(420, 900);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      SharedPreferences.setMockInitialValues({});
+      FlutterSecureStorage.setMockInitialValues({});
+      final item = _mail(11);
+      final requests = <http.Request>[];
+      final conn = _SpamConn(_acc(), newsRaw);
+      final s = AppState()
+        ..accounts = [_acc()]
+        ..folders['a1'] = [
+          ..._folders,
+          FolderInfo(path: 'Unerwünscht', name: 'Unerwünscht', role: folderRoleForName('Unerwünscht'), selectable: true, depth: 0),
+        ]
+        ..items = [item]
+        ..httpClient = (() => MockClient((r) async {
+              requests.add(r);
+              return http.Response('', 200);
+            }));
+      s.mail.put('a1', conn);
+      await tester.pumpWidget(_wrap(s, Scaffold(body: MessageView(item: item, embedded: true))));
+      await tester.pump();
+      await tester.pump();
+      final btn = find.text('Newsletter abbestellen');
+      await tester.ensureVisible(btn);
+      await tester.tap(btn);
+      await tester.pump();
+      await tester.pump();
+      final spam = find.byKey(const ValueKey('unsubscribe-spam'));
+      expect(spam, findsOneWidget);
+      expect(find.text('In Spam/Unerwünscht verschieben'), findsOneWidget);
+      await tester.ensureVisible(spam);
+      await tester.tap(spam);
+      await tester.pump();
+      await tester.pump();
+      expect(find.byKey(const ValueKey('unsubscribe-dialog')), findsNothing);
+      expect(requests, isEmpty, reason: 'nicht abmelden, nur verschieben');
+      for (var i = 0; i < 6; i++) {
+        await tester.pump(const Duration(seconds: 1));
+      }
+      expect(conn.moves, ['INBOX:11->Unerwünscht']);
+      expect(conn.created, isEmpty);
+      await _drain(tester);
+    });
+
     testWidgets('ohne Kopfzeile sucht die KI den Link; Abbrechen ruft nichts auf', (tester) async {
       tester.view.physicalSize = const Size(1400, 900);
       tester.view.devicePixelRatio = 1;
