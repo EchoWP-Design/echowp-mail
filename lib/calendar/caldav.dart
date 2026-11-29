@@ -35,7 +35,8 @@ List<String> calDavCandidates(String email, {String imapHost = ''}) {
   final at = email.indexOf('@');
   final local = at > 0 ? email.substring(0, at) : email;
   final domain = at > 0 ? email.substring(at + 1).toLowerCase() : '';
-  final e = Uri.encodeComponent(email);
+  // Wie in der Anbieter-Hilfe: „@“ bleibt im Pfad stehen
+  final e = Uri.encodeComponent(email).replaceAll('%40', '@');
   final out = <String>[];
   bool d(List<String> l) => l.any((x) => domain == x || domain.endsWith('.$x'));
   if (d(['gmx.net', 'gmx.de', 'gmx.at', 'gmx.ch', 'gmx.com'])) {
@@ -64,6 +65,19 @@ List<String> calDavCandidates(String email, {String imapHost = ''}) {
     if (base != domain) out.add('https://$base/.well-known/caldav');
   }
   return out.toSet().toList();
+}
+
+/// Hilfeseite für ein App-Passwort, falls der Anbieter für den Kalender eines verlangt (Name, Adresse).
+(String, String)? appPasswordHelp(String email) {
+  final domain = email.contains('@') ? email.split('@').last.toLowerCase() : '';
+  bool d(List<String> l) => l.any((x) => domain == x || domain.endsWith('.$x'));
+  if (d(['web.de'])) return ('WEB.DE', 'https://hilfe.web.de/sicherheit/2fa/anwendungsspezifisches-passwort.html');
+  if (d(['gmx.net', 'gmx.de', 'gmx.at', 'gmx.ch', 'gmx.com'])) {
+    return ('GMX', 'https://hilfe.gmx.net/sicherheit/2fa/anwendungsspezifisches-passwort.html');
+  }
+  if (d(['icloud.com', 'me.com', 'mac.com'])) return ('iCloud', 'https://support.apple.com/de-de/102654');
+  if (d(['yahoo.com', 'yahoo.de'])) return ('Yahoo', 'https://help.yahoo.com/kb/SLN15241.html');
+  return null;
 }
 
 bool isGoogleMail(String email, String imapHost) =>

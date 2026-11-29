@@ -4,6 +4,7 @@ import 'package:echowp_mail/calendar/caldav.dart';
 import 'package:echowp_mail/calendar/calendar_models.dart';
 import 'package:echowp_mail/calendar/calendar_service.dart';
 import 'package:echowp_mail/calendar/ical.dart';
+import 'package:echowp_mail/models.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
@@ -200,10 +201,33 @@ void main() {
     });
 
     test('Anbieter-Adressen', () {
-      expect(calDavCandidates('jan@web.de').first, 'https://caldav.web.de/begenda/dav/jan%40web.de/calendar');
+      expect(calDavCandidates('jan@web.de').first, 'https://caldav.web.de/begenda/dav/jan@web.de/calendar');
       expect(calDavCandidates('jan@gmx.de').first, startsWith('https://caldav.gmx.net/'));
       expect(calDavCandidates('jan@firma.de', imapHost: 'imap.firma.de'), contains('https://firma.de/.well-known/caldav'));
       expect(isGoogleMail('x@gmail.com', ''), isTrue);
+      expect(appPasswordHelp('jan@web.de')?.$1, 'WEB.DE');
+      expect(appPasswordHelp('jan@gmx.de')?.$1, 'GMX');
+      expect(appPasswordHelp('jan@firma.de'), isNull);
+    });
+
+    test('Postfach-Kalender mit eigenem App-Passwort (WEB.DE lehnt das Postfach-Passwort ab)', () async {
+      String? seen;
+      final cal = CalendarService()
+        ..httpClient = () => MockClient((req) async {
+              seen = req.headers['Authorization'];
+              final ok = seen == 'Basic ${base64Encode(utf8.encode('jan@web.de:app-pw'))}';
+              if (!ok) return http.Response('', 401);
+              return http.Response(
+                  '<d:multistatus xmlns:d="DAV:" xmlns:c="urn:ietf:params:xml:ns:caldav"><d:response><d:href>${req.url.path}</d:href><d:propstat><d:prop><d:resourcetype><d:collection/><c:calendar/></d:resourcetype><d:displayname>Kalender</d:displayname></d:prop><d:status>HTTP/1.1 200 OK</d:status></d:propstat></d:response></d:multistatus>',
+                  207);
+            });
+      final acc = EchoAccount(
+          id: 'w', name: 'Jan', email: 'jan@web.de', imapHost: 'imap.web.de', smtpHost: 'smtp.web.de', color: 0)
+        ..password = 'postfach-pw';
+      await expectLater(cal.discoverForAccount(acc), throwsA(isA<CalDavException>().having((e) => e.status, 'status', 401)));
+      final found = await cal.discoverForAccount(acc, user: 'jan@web.de', password: 'app-pw');
+      expect(found.map((c) => c.name), ['Kalender']);
+      expect(found.single.url, startsWith('https://caldav.web.de/begenda/dav/jan@web.de/calendar'));
     });
   });
 

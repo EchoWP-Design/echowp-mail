@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
 import 'package:provider/provider.dart';
+import 'package:url_launcher/url_launcher.dart';
 
 import '../app_state.dart';
 import '../calendar/caldav.dart';
@@ -242,9 +243,34 @@ class _CalendarsScreenState extends State<CalendarsScreen> {
       return;
     }
     List<CalDavCalendar>? found;
+    String? calUser, calPw;
     try {
       found =
           await withProgress(context, 'Suche Kalender von ${acc.email} …', () => s.calendar.discoverForAccount(acc!));
+    } on CalDavException catch (e) {
+      if (e.status != 401 && e.status != 403) {
+        s.toast(AppState.errText(e));
+        return;
+      }
+      // WEB.DE, GMX & Co. verlangen für den Kalender oft ein eigenes App-Passwort
+      while (mounted) {
+        calPw = await _askAppPassword(acc, again: calPw != null);
+        if (calPw == null || !mounted) return;
+        calUser = acc.email;
+        try {
+          found = await withProgress(context, 'Suche Kalender von ${acc.email} …',
+              () => s.calendar.discoverForAccount(acc!, user: calUser, password: calPw));
+          break;
+        } on CalDavException catch (e2) {
+          if (e2.status != 401 && e2.status != 403) {
+            s.toast(AppState.errText(e2));
+            return;
+          }
+        } catch (e2) {
+          s.toast(AppState.errText(e2));
+          return;
+        }
+      }
     } catch (e) {
       s.toast(AppState.errText(e));
       return;
@@ -266,7 +292,54 @@ class _CalendarsScreenState extends State<CalendarsScreen> {
       if (manual == true && mounted) await _addManual(s, account: acc);
       return;
     }
-    await _choose(s, found, accountId: acc.id);
+    await _choose(s, found,
+        accountId: calPw == null ? acc.id : '', username: calUser ?? '', password: calPw ?? '');
+  }
+
+  /// Fragt nach einem App-Passwort für den Kalender (Postfach-Passwort wurde abgelehnt).
+  Future<String?> _askAppPassword(EchoAccount acc, {bool again = false}) async {
+    final help = appPasswordHelp(acc.email);
+    final pw = TextEditingController();
+    final res = await showDialog<String>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('App-Passwort für den Kalender'),
+        content: SingleChildScrollView(
+          child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Text(again
+                ? 'Auch dieses Passwort wurde abgelehnt. Bitte prüfen und erneut eingeben.'
+                : '${help?.$1 ?? 'Dein Anbieter'} lässt den Kalender von ${acc.email} nicht mit dem Postfach-Passwort '
+                    'abrufen. Dafür braucht es ein eigenes App-Passwort.'),
+            if (help != null) ...[
+              const SizedBox(height: 8),
+              Text('So geht es: Im Browser bei ${help.$1} anmelden, unter Sicherheit ein App-Passwort anlegen '
+                  'und es hier einfügen.'),
+              TextButton.icon(
+                icon: const Icon(Icons.open_in_new, size: 18),
+                label: const Text('Anleitung öffnen'),
+                onPressed: () => launchUrl(Uri.parse(help.$2), mode: LaunchMode.externalApplication),
+              ),
+            ],
+            TextField(
+              key: const ValueKey('cal-app-password'),
+              controller: pw,
+              autofocus: true,
+              obscureText: true,
+              decoration: const InputDecoration(labelText: 'App-Passwort'),
+              onSubmitted: (v) => Navigator.pop(ctx, v.trim()),
+            ),
+          ]),
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Abbrechen')),
+          FilledButton(
+              key: const ValueKey('cal-app-password-ok'),
+              onPressed: () => Navigator.pop(ctx, pw.text.trim()),
+              child: const Text('Kalender suchen')),
+        ],
+      ),
+    );
+    return res == null || res.isEmpty ? null : res;
   }
 
   Future<void> _addManual(AppState s, {EchoAccount? account}) async {
