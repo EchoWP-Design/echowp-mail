@@ -1914,6 +1914,15 @@ class AppState extends ChangeNotifier {
     if (e is TimeoutException) {
       return 'Server antwortet nicht (Zeitüberschreitung) – später erneut versuchen.';
     }
+    if (s.contains('Neustart nötig')) {
+      return 'Windows hat ein fehlendes Sicherheitszertifikat nachgeladen. '
+          'Bitte EchoWP-Mail einmal ganz schließen und neu starten, dann erneut versuchen.\n\nTechnisch: ${_short(s)}';
+    }
+    if (l.contains('certificate_verify_failed')) {
+      return 'Das Sicherheitszertifikat des Servers konnte nicht bestätigt werden. '
+          'Häufige Ursachen: Ein Virenscanner prüft E-Mails mit (E-Mail- bzw. SSL-Scan ausschalten), '
+          'Datum/Uhrzeit am Gerät falsch oder Windows-Updates fehlen. An Passwort oder Port liegt es nicht.\n\nTechnisch: ${_short(s)}';
+    }
     if (e is HandshakeException || l.contains('handshake')) {
       return 'Sichere Verbindung fehlgeschlagen – Port/Verschlüsselung prüfen.\n\nTechnisch: ${_short(s)}';
     }

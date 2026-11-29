@@ -7,6 +7,7 @@ import 'package:enough_mail/enough_mail.dart' as em;
 import 'models.dart';
 import 'pgp.dart';
 import 'tags.dart';
+import 'win_trust.dart';
 
 /// Serialisiert Zugriffe auf eine IMAP-Verbindung (IMAP kennt nur einen ausgewählten Ordner).
 /// Bleibt eine Mail in „Aktuell“? Ungelesen oder mit Stern.
@@ -292,12 +293,7 @@ class AccountConnection {
   Future<em.ImapClient> _ensure() async {
     final existing = _client;
     if (existing != null && existing.isLoggedIn) return existing;
-    final client = em.ImapClient(isLogEnabled: false);
-    await client.connectToServer(account.imapHost, account.imapPort,
-        isSecure: account.imapSecurity == SecurityType.ssl);
-    if (account.imapSecurity == SecurityType.starttls) {
-      await client.startTls();
-    }
+    final client = await _imapConnect(account);
     await client.login(account.loginName, account.password);
     _client = client;
     _selectedPath = null;
@@ -595,11 +591,26 @@ class AccountConnection {
       });
 }
 
+/// Baut die (verschlüsselte) IMAP-Verbindung auf, noch ohne Anmeldung.
+/// Unter Windows mit Rückfall auf die Windows-Zertifikatsprüfung ([WinTrust]).
+Future<em.ImapClient> _imapConnect(EchoAccount a) =>
+    WinTrust.guard(a.imapHost, a.imapPort, a.imapSecurity, 'imap', () async {
+      final client = em.ImapClient(isLogEnabled: false, onBadCertificate: WinTrust.handler(a.imapHost));
+      try {
+        await client.connectToServer(a.imapHost, a.imapPort, isSecure: a.imapSecurity == SecurityType.ssl);
+        if (a.imapSecurity == SecurityType.starttls) await client.startTls();
+      } catch (_) {
+        try {
+          await client.disconnect();
+        } catch (_) {}
+        rethrow;
+      }
+      return client;
+    });
+
 /// Öffnet eine eigene, angemeldete IMAP-Verbindung (z. B. für Push).
 Future<em.ImapClient> openImap(EchoAccount a) async {
-  final client = em.ImapClient(isLogEnabled: false);
-  await client.connectToServer(a.imapHost, a.imapPort, isSecure: a.imapSecurity == SecurityType.ssl);
-  if (a.imapSecurity == SecurityType.starttls) await client.startTls();
+  final client = await _imapConnect(a);
   await client.login(a.loginName, a.password);
   return client;
 }
@@ -625,17 +636,16 @@ class MailService {
 
   /// Prüft IMAP- und SMTP-Zugang. Wirft bei Fehler eine Exception mit Klartext.
   Future<void> test(EchoAccount a) async {
-    final imap = em.ImapClient(isLogEnabled: false);
+    em.ImapClient? imap;
     try {
-      await imap.connectToServer(a.imapHost, a.imapPort, isSecure: a.imapSecurity == SecurityType.ssl);
-      if (a.imapSecurity == SecurityType.starttls) await imap.startTls();
+      imap = await _imapConnect(a);
       await imap.login(a.loginName, a.password);
       await imap.listMailboxes();
     } catch (e) {
       throw Exception('IMAP: $e');
     } finally {
       try {
-        await imap.logout();
+        await imap?.logout();
       } catch (_) {}
     }
     final smtp = await _smtpConnect(a, prefix: 'SMTP');
@@ -645,13 +655,23 @@ class MailService {
   }
 
   Future<em.SmtpClient> _smtpConnect(EchoAccount a, {String prefix = ''}) async {
-    final smtp = em.SmtpClient('echowp.mail', isLogEnabled: false);
     try {
-      await smtp.connectToServer(a.smtpHost, a.smtpPort, isSecure: a.smtpSecurity == SecurityType.ssl);
-      await smtp.ehlo();
-      if (a.smtpSecurity == SecurityType.starttls) {
-        await smtp.startTls();
-      }
+      final smtp = await WinTrust.guard(a.smtpHost, a.smtpPort, a.smtpSecurity, 'smtp', () async {
+        final c = em.SmtpClient('echowp.mail', isLogEnabled: false, onBadCertificate: WinTrust.handler(a.smtpHost));
+        try {
+          await c.connectToServer(a.smtpHost, a.smtpPort, isSecure: a.smtpSecurity == SecurityType.ssl);
+          await c.ehlo();
+          if (a.smtpSecurity == SecurityType.starttls) {
+            await c.startTls();
+          }
+        } catch (_) {
+          try {
+            await c.disconnect();
+          } catch (_) {}
+          rethrow;
+        }
+        return c;
+      });
       final mechs = smtp.serverInfo.authMechanisms;
       final mech = mechs.isEmpty || mechs.contains(em.AuthMechanism.plain)
           ? em.AuthMechanism.plain

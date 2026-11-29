@@ -29,6 +29,7 @@ import 'package:echowp_mail/screens/tag_rules_screen.dart';
 import 'package:echowp_mail/tags.dart';
 import 'package:echowp_mail/widgets/address_field.dart';
 import 'package:echowp_mail/widgets/common.dart';
+import 'package:echowp_mail/win_trust.dart';
 import 'package:echowp_mail/widgets/folder_pane.dart';
 import 'package:echowp_mail/widgets/folder_sync_sheet.dart';
 import 'package:echowp_mail/widgets/mail_tile.dart';
@@ -87,6 +88,38 @@ Future<void> _drain(WidgetTester tester) async {
 }
 
 void main() {
+  group('Windows-Zertifikatsprüfung', () {
+    test('Ergebnis von Windows wird ausgewertet', () {
+      final ok = WinTrust.parse('RESULT=None\r\nDER=QUJD\r\n', '');
+      expect(ok.ok, isTrue);
+      expect(ok.der, 'QUJD');
+      final bad = WinTrust.parse('RESULT=RemoteCertificateChainErrors\nDER=QUJD\n', '');
+      expect(bad.ok, isFalse);
+      expect(bad.detail, 'RemoteCertificateChainErrors');
+      final err = WinTrust.parse('', 'Ausnahme beim Aufrufen von "Connect"\nmehr');
+      expect(err.ok, isFalse);
+      expect(err.detail, contains('Connect'));
+    });
+
+    test('PowerShell-Skript enthält Server und STARTTLS-Ablauf', () {
+      final ssl = WinTrust.psScript('imap.gmail.com', 993, 'ssl');
+      expect(ssl, contains("\$h = 'imap.gmail.com'; \$p = 993; \$mode = 'ssl'"));
+      expect(ssl, contains('AuthenticateAsClient'));
+      expect(WinTrust.psScript('smtp.web.de', 587, 'smtp'), contains('EHLO echowp.mail'));
+    });
+
+    test('Zertifikatsfehler werden verständlich erklärt', () {
+      const raw = 'HandshakeException: Handshake error in client (OS Error: '
+          'CERTIFICATE_VERIFY_FAILED: unable to get local issuer certificate)';
+      expect(AppState.errText(Exception('IMAP: $raw')), contains('Virenscanner'));
+      expect(AppState.errText(CertCheckException('imap.web.de', 'RemoteCertificateChainErrors')),
+          contains('Sicherheitszertifikat'));
+      expect(AppState.errText(Exception('IMAP: ${CertRestartException('imap.web.de')}')), contains('neu starten'));
+      expect(WinTrust.isCertError(Exception(raw)), isTrue);
+      expect(WinTrust.isCertError(Exception('Connection refused')), isFalse);
+    });
+  });
+
   group('Hilfsfunktionen', () {
     test('Adressen werden zerlegt und geprüft', () {
       final a = parseAddresses('Max Muster <max@example.de>, anna@example.de');
