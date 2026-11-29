@@ -4,7 +4,7 @@
 
 Eigener E-Mail-Client für **Android** und **Windows 11**, bedient wie Aqua Mail, mit KI-Funktionen über die Claude API und dem EchoWP-Design in Schwarz-Gelb.
 
-**Aktuelle Version: 6.4.1** – Download unter [Releases](https://github.com/EchoWP-Design/echowp-mail/releases/latest)
+**Aktuelle Version: 6.4.2** – Download unter [Releases](https://github.com/EchoWP-Design/echowp-mail/releases/latest)
 
 ## Download
 
@@ -92,7 +92,8 @@ Konten, Einstellungen, Adressbuch und Gedächtnis liegen AES-256-verschlüsselt 
 
 | Version | Neu |
 |---|---|
-| **6.4.1** | „Newsletter abbestellen“: im Dialog zusätzlich „In Spam/Unerwünscht verschieben“ – Mail wandert in den Spam-Ordner des Kontos (WEB.DE „Unerwünscht“, GMX „Spamverdacht“ …), ohne Abmeldung beim Versender |
+| **6.4.2** | Fix Windows: Konto ließ sich auf einem frisch eingerichteten PC nicht einbinden („CERTIFICATE_VERIFY_FAILED: unable to get local issuer certificate“). Windows lädt manche Stammzertifikate erst bei Bedarf nach – die App lässt das Zertifikat jetzt von Windows prüfen (lädt es dabei nach) und verbindet sich erneut; die Prüfung wird nie abgeschaltet. Verständlichere Fehlermeldung bei Zertifikatsproblemen (z. B. Virenscanner) |
+| 6.4.1 | „Newsletter abbestellen“: im Dialog zusätzlich „In Spam/Unerwünscht verschieben“ – Mail wandert in den Spam-Ordner des Kontos (WEB.DE „Unerwünscht“, GMX „Spamverdacht“ …), ohne Abmeldung beim Versender |
 | 6.4.0 | KI-Werkzeug „Newsletter abbestellen“ (One-Click/Abmelde-Mail/Link, sonst Link-Suche per KI). Fix: „Löschen“/„Als gelesen“ in der Benachrichtigung wirkte bei eingefrorener App nicht – Aktion wird jetzt vorgemerkt und per WorkManager nachgeholt, offene Liste passt sich sofort an. Fix: Symbol in der Statusleiste war ein schwarzes Viereck – jetzt eigene weiße Silhouette (auch für den Push-Dienst) |
 | 6.3.0 | Tags: Regeln (Absender/Betreff enthält …) versehen neue Mails beim Eintreffen automatisch mit Tags – als IMAP-Schlagwort auf dem Server (auf allen Geräten sichtbar), bei Gmail zusätzlich als Label; Tags in Liste und Mailansicht, von Hand setzbar; Einstellungen → Tags & Regeln. Update-Hinweis als Laufband oben (Schwarz auf Gelb) |
 | **6.2.4** | „x neu“ in der Kontenübersicht stimmt wieder: Mails, die anderswo gelesen, vom Anbieter verschoben oder gelöscht wurden, werden beim Abgleich mit dem Server herausgenommen |
