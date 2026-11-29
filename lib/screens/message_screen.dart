@@ -4,10 +4,13 @@ import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_widget_from_html_core/flutter_widget_from_html_core.dart';
+import 'package:intl/intl.dart';
 import 'package:provider/provider.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../app_state.dart';
+import '../calendar/calendar_models.dart';
+import '../calendar/invites.dart';
 import '../mail_service.dart';
 import '../models.dart';
 import '../pgp.dart';
@@ -17,7 +20,11 @@ import '../unsubscribe.dart';
 import '../widgets/common.dart';
 import '../widgets/mail_tile.dart';
 import '../widgets/spam_folder_dialog.dart';
+import 'calendar_screen.dart';
+import 'calendars_screen.dart';
 import 'compose_screen.dart';
+import 'event_edit_screen.dart';
+import 'ics_import.dart';
 import 'contacts_screen.dart';
 import 'pgp_screen.dart';
 
@@ -63,6 +70,10 @@ class _MessageViewState extends State<MessageView> {
   Future<bool> _openLink(String url) async {
     final s = context.read<AppState>();
     final uri = Uri.tryParse(url.trim());
+    if (uri != null && (uri.scheme.toLowerCase() == 'webcal' || uri.scheme.toLowerCase() == 'webcals')) {
+      await addIcsSubscription(context, s, url: url.trim());
+      return true;
+    }
     if (uri == null || !const ['http', 'https', 'mailto'].contains(uri.scheme.toLowerCase())) {
       s.toast('Dieser Link-Typ wird aus Sicherheitsgründen nicht geöffnet.');
       return true;
@@ -482,12 +493,32 @@ class _MessageViewState extends State<MessageView> {
                   setState(() => _showHtml = !_showHtml);
                 case 'tags':
                   await _editTags(s, item);
+                case 'event':
+                  final d = _detail;
+                  final now = DateTime.now();
+                  final start = DateTime(now.year, now.month, now.day, now.hour + 1);
+                  final text = d?.text.trim() ?? '';
+                  await Navigator.push(
+                    context,
+                    MaterialPageRoute(
+                      builder: (_) => EventEditScreen(
+                        template: CalEvent(
+                          calendarId: '',
+                          summary: d?.subject ?? item.displaySubject,
+                          description: text.length > 2000 ? '${text.substring(0, 2000)} …' : text,
+                          start: start,
+                          end: start.add(const Duration(hours: 1)),
+                        ),
+                      ),
+                    ),
+                  );
               }
             },
             itemBuilder: (_) => [
               const PopupMenuItem(value: 'move', child: Text('Verschieben …')),
               const PopupMenuItem(value: 'unread', child: Text('Als ungelesen markieren')),
               const PopupMenuItem(value: 'tags', child: Text('Tags …')),
+              const PopupMenuItem(value: 'event', child: Text('Als Termin anlegen …')),
               PopupMenuItem(value: 'html', child: Text(_showHtml ? 'Als Text anzeigen' : 'Als HTML anzeigen')),
             ],
           ),
@@ -570,6 +601,10 @@ class _MessageViewState extends State<MessageView> {
                 ),
             ]),
           ],
+          for (final ics in _calendarTexts(d)) ...[
+            const SizedBox(height: 12),
+            _InviteCard(key: ValueKey('invite-${ics.hashCode}'), ics: ics, detail: d),
+          ],
           // Verschlüsselte Mails gehen nie an die KI
           if (!d.pgp.confidential) ...[
             const SizedBox(height: 12),
@@ -608,6 +643,22 @@ class _MessageViewState extends State<MessageView> {
         ],
       ),
     );
+  }
+
+  MailDetail? _calFor;
+  List<String> _cal = const [];
+
+  /// Kalenderdaten der Mail (einmal je geladener Mail ermittelt).
+  List<String> _calendarTexts(MailDetail d) {
+    if (!identical(_calFor, d)) {
+      _calFor = d;
+      try {
+        _cal = calendarTextsOf(d.content);
+      } catch (_) {
+        _cal = const [];
+      }
+    }
+    return _cal;
   }
 
   /// Entschlüsseln auf Knopfdruck (fragt bei gesperrtem Schlüssel das Passwort ab).
@@ -900,3 +951,142 @@ class _MessageViewState extends State<MessageView> {
     );
   }
 }
+
+
+/// Einladung oder .ics-Anhang: Termin anzeigen, in einen Kalender übernehmen, zu-/absagen.
+class _InviteCard extends StatefulWidget {
+  final String ics;
+  final MailDetail detail;
+  const _InviteCard({super.key, required this.ics, required this.detail});
+
+  @override
+  State<_InviteCard> createState() => _InviteCardState();
+}
+
+class _InviteCardState extends State<_InviteCard> {
+  late final List<CalEvent> _events = eventsFromIcs(widget.ics, '');
+  late final String _method = icsMethod(widget.ics);
+  String? _answered;
+  bool _busy = false;
+
+  Future<void> _answer(AppState s, CalEvent e, String partstat) async {
+    if (partstat != 'DECLINED') {
+      final saved = await Navigator.push<bool>(context, MaterialPageRoute(builder: (_) => EventEditScreen(template: e)));
+      if (saved != true || !mounted) return;
+    }
+    setState(() => _busy = true);
+    try {
+      await s.answerInvite(widget.detail.item.accountId, e, partstat);
+      if (mounted) setState(() => _answered = partstat);
+      s.toast('Antwort gesendet: ${inviteAnswers[partstat]}');
+    } catch (err) {
+      s.toast(AppState.errText(err));
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  Future<void> _removeCancelled(AppState s, CalEvent e) async {
+    var n = 0;
+    for (final src in s.calendar.targets) {
+      for (final x in [...?s.calendar.events[src.id]].where((x) => x.uid == e.uid && x.recurrenceId == e.recurrenceId)) {
+        try {
+          await s.calendar.deleteEvent(x);
+          n++;
+        } catch (err) {
+          s.toast(AppState.errText(err));
+        }
+      }
+    }
+    s.toast(n == 0 ? 'Der Termin steht in keinem Kalender.' : 'Termin aus dem Kalender entfernt');
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final s = context.watch<AppState>();
+    final theme = Theme.of(context);
+    if (_events.isEmpty) return const SizedBox.shrink();
+    final e = _events.firstWhere((x) => x.recurrenceId == null, orElse: () => _events.first);
+    final known = s.calendar.sources.where((src) => (s.calendar.events[src.id] ?? const <CalEvent>[]).any((x) => x.uid == e.uid)).toList();
+    final isInvite = _method == 'REQUEST' && e.organizer.isNotEmpty;
+    final cancelled = _method == 'CANCEL';
+    final when = '${_fmtDay(e.start)} · ${occurrenceTime(CalOccurrence(e, e.start, e.end))}';
+    return Card(
+      margin: EdgeInsets.zero,
+      child: Padding(
+        padding: const EdgeInsets.all(12),
+        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Row(children: [
+            Icon(cancelled ? Icons.event_busy : Icons.event, color: cancelled ? theme.colorScheme.error : theme.colorScheme.primary),
+            const SizedBox(width: 8),
+            Expanded(
+              child: Text(
+                cancelled
+                    ? 'Termin abgesagt: ${e.title}'
+                    : (_events.length > 1 && _events.where((x) => x.recurrenceId == null).length > 1
+                        ? '${_events.length} Termine im Anhang'
+                        : (isInvite ? 'Einladung: ${e.title}' : 'Termin: ${e.title}')),
+                style: theme.textTheme.titleSmall,
+              ),
+            ),
+          ]),
+          const SizedBox(height: 4),
+          Text(when + (e.rrule.isNotEmpty ? ' · ${repeatLabel(e.rrule)}' : '')),
+          if (e.location.isNotEmpty) Text(e.location, style: theme.textTheme.bodySmall),
+          if (e.organizer.isNotEmpty) Text('Organisator: ${e.organizer}', style: theme.textTheme.bodySmall),
+          if (known.isNotEmpty)
+            Text('Steht bereits in: ${known.map((k) => k.name).join(', ')}', style: theme.textTheme.bodySmall),
+          if (_answered != null)
+            Padding(
+              padding: const EdgeInsets.only(top: 4),
+              child: Text('Deine Antwort: ${inviteAnswers[_answered]}', style: TextStyle(color: theme.colorScheme.primary)),
+            ),
+          const SizedBox(height: 8),
+          if (_busy)
+            const LinearProgressIndicator()
+          else
+            Wrap(spacing: 8, runSpacing: 4, children: [
+              if (cancelled)
+                OutlinedButton.icon(
+                  key: const ValueKey('invite-remove'),
+                  icon: const Icon(Icons.event_busy),
+                  label: const Text('Aus Kalender entfernen'),
+                  onPressed: () => _removeCancelled(s, e),
+                )
+              else if (isInvite) ...[
+                FilledButton.icon(
+                  key: const ValueKey('invite-accept'),
+                  icon: const Icon(Icons.check),
+                  label: const Text('Zusagen'),
+                  onPressed: () => _answer(s, e, 'ACCEPTED'),
+                ),
+                OutlinedButton(
+                  key: const ValueKey('invite-tentative'),
+                  onPressed: () => _answer(s, e, 'TENTATIVE'),
+                  child: const Text('Vielleicht'),
+                ),
+                OutlinedButton(
+                  key: const ValueKey('invite-decline'),
+                  onPressed: () => _answer(s, e, 'DECLINED'),
+                  child: const Text('Absagen'),
+                ),
+                TextButton(
+                  key: const ValueKey('invite-import'),
+                  onPressed: () => importEvents(context, s, _events),
+                  child: const Text('Nur eintragen'),
+                ),
+              ] else
+                FilledButton.icon(
+                  key: const ValueKey('invite-import'),
+                  icon: const Icon(Icons.event_available),
+                  label: const Text('In Kalender übernehmen'),
+                  onPressed: () => importEvents(context, s, _events),
+                ),
+            ]),
+        ]),
+      ),
+    );
+  }
+}
+
+String _fmtDay(DateTime d) => DateFormat('EE, d. MMMM yyyy', 'de_DE').format(d);

@@ -13,6 +13,9 @@ import 'package:url_launcher/url_launcher.dart';
 
 import 'ai_service.dart';
 import 'background.dart';
+import 'calendar/calendar_models.dart';
+import 'calendar/calendar_service.dart';
+import 'calendar/invites.dart';
 import 'drive_sync.dart';
 import 'keyboard.dart';
 import 'mail_service.dart';
@@ -74,6 +77,15 @@ class AppState extends ChangeNotifier {
   final book = AddressBook();
   /// OpenPGP: eigene Schlüssel (sicherer Speicher) und Entsperrung je Sitzung.
   final pgp = PgpService();
+  /// Kalender (CalDAV der Postfächer, Abos, lokale Kalender).
+  final calendar = CalendarService();
+
+  AppState() {
+    calendar
+      ..accountOf = account
+      ..onChanged = _markChanged
+      ..addListener(notifyListeners);
+  }
 
   // ---------------------------------------------------------------- Updates
 
@@ -190,6 +202,9 @@ class AppState extends ChangeNotifier {
     accounts = await _storage.loadAccounts();
     settings = await _storage.loadSettings();
     await book.load();
+    try {
+      await calendar.load();
+    } catch (_) {}
     try {
       await pgp.load(accounts.map((a) => a.id));
     } catch (_) {}
@@ -1144,6 +1159,22 @@ class AppState extends ChangeNotifier {
     }
   }
 
+  /// Antwort auf eine Kalender-Einladung an den Organisator senden ([partstat]: ACCEPTED, TENTATIVE, DECLINED).
+  Future<void> answerInvite(String accountId, CalEvent invite, String partstat) async {
+    final acc = account(accountId)!;
+    if (invite.organizer.isEmpty) throw const FormatException('Die Einladung nennt keinen Organisator.');
+    final me = invite.attendees.firstWhere((a) => a.toLowerCase() == acc.email.toLowerCase(), orElse: () => acc.email);
+    final label = inviteAnswers[partstat] ?? partstat;
+    final b = em.MessageBuilder.prepareMultipartAlternativeMessage()
+      ..from = [em.MailAddress(acc.name.isEmpty ? null : acc.name, acc.email)]
+      ..to = [em.MailAddress(null, invite.organizer)]
+      ..subject = stripLineBreaks('$label: ${invite.title}');
+    b.addTextPlain('${acc.displayName} hat die Einladung „${invite.title}“ beantwortet: $label.');
+    b.addText(buildInviteReply(invite, me, partstat),
+        mediaType: em.MediaType.fromText('text/calendar; method=REPLY'));
+    await mail.send(acc, b.buildMimeMessage());
+  }
+
   /// Entwurf im Ordner „Entwürfe“ des Kontos ablegen. Gibt den Ordnernamen zurück.
   Future<String> saveDraft({
     required String accountId,
@@ -1597,6 +1628,7 @@ class AppState extends ChangeNotifier {
         'settings': settings.toJson(),
         'aiKey': settings.aiKey,
         ...book.toPayload(),
+        ...calendar.toPayload(),
       };
 
   Future<Uint8List> exportBackup(String password) async =>
@@ -1624,6 +1656,9 @@ class AppState extends ChangeNotifier {
     await _storage.saveSettings(settings);
     book.applyPayload(p);
     await book.save();
+    try {
+      await calendar.applyPayload(p);
+    } catch (_) {}
     folders.clear();
     unread.clear();
     for (final a in accounts) {

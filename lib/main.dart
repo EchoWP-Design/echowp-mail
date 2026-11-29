@@ -7,6 +7,7 @@ import 'package:intl/intl.dart';
 import 'package:provider/provider.dart';
 
 import 'app_state.dart';
+import 'external_open.dart';
 import 'file_drop.dart';
 import 'keyboard.dart';
 import 'notifications.dart';
@@ -14,7 +15,7 @@ import 'screens/home_screen.dart';
 import 'theme.dart';
 import 'widgets/update_ticker.dart';
 
-Future<void> main() async {
+Future<void> main(List<String> args) async {
   WidgetsFlutterBinding.ensureInitialized();
   await initializeDateFormatting('de_DE');
   Intl.defaultLocale = 'de_DE';
@@ -35,6 +36,8 @@ Future<void> main() async {
   // App wurde über eine Benachrichtigung gestartet
   final launch = await Notifier.launchResponse();
   if (launch != null) await state.handleNotification(launch);
+  // Als Standard-Programm gestartet: mailto-Link, webcal-Abo oder Datei (.eml, .msg, .mbox, .ics, .vcf)
+  await ExternalOpen.init(state, args);
 }
 
 class EchoMailApp extends StatelessWidget {

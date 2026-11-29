@@ -4,7 +4,7 @@
 
 Eigener E-Mail-Client für **Android** und **Windows 11**, bedient wie Aqua Mail, mit KI-Funktionen über die Claude API und dem EchoWP-Design in Schwarz-Gelb.
 
-**Aktuelle Version: 6.4.1** – Download unter [Releases](https://github.com/EchoWP-Design/echowp-mail/releases/latest)
+**Aktuelle Version: 6.5.0** – Download unter [Releases](https://github.com/EchoWP-Design/echowp-mail/releases/latest)
 
 ## Download
 
@@ -64,6 +64,20 @@ Updates werden einfach über die vorhandene App installiert (gleiche Signatur, s
 - **Adressbuch** mit Name, Firma, mehreren E-Mail-Adressen, Telefon, Mobil, Anschrift, Geburtstag, Notizen
 - In jeder Mail: Absender mit einem Knopf ins Adressbuch übernehmen und den Eintrag gleich bearbeiten
 
+### Kalender
+- **Beliebige Kalender hinterlegen** wie bei Betterbird: Kalender der Postfächer (CalDAV, z. B. WEB.DE, GMX, iCloud, mailbox.org, Posteo, eigene Server über `/.well-known/caldav`), CalDAV-Server von Hand (Nextcloud …), Kalender-Abos (ICS/webcal, z. B. Feiertage oder Google über die „Privatadresse im iCal-Format“) und lokale Kalender
+- Gefundene Kalender sind **nicht vorausgewählt** – jeder wird bewusst angehakt; nur angehakte Kalender werden angezeigt, abgeglichen und beim Anlegen angeboten
+- **Termin anlegen mit Zielkalender** (zuletzt benutzter ist vorausgewählt), ganztägig, Wiederholung, Ort, Beschreibung; Bearbeiten/Löschen auch auf dem Server
+- **Einladungen in Mails**: Termin anzeigen, **Zusagen / Vielleicht / Absagen** (Antwort an den Organisator) und in den gewählten Kalender übernehmen; Absagen des Organisators entfernen den Termin; .ics-Anhänge übernehmen; „Als Termin anlegen …“ im Mail-Menü
+- Monatsansicht mit Tagesliste und Listenansicht; Zeitzonen und Wiederholungsregeln (RRULE, Ausnahmen) werden berücksichtigt
+- Kalender und lokale Termine laufen mit dem Google-Drive-Abgleich mit
+
+### Standard-Mail-Programm
+Einstellungen → **„Als Standard-Mail-Programm festlegen“**:
+- **Windows:** meldet EchoWP-Mail für `mailto:`-Links, `webcal:`-Abos und die Dateitypen **.eml, .msg (Outlook), .mbox, .ics, .vcf** an (auch der Installer) und öffnet „Standard-Apps“, wo Windows die endgültige Wahl verlangt. Läuft das Programm schon, landet der Link/die Datei im offenen Fenster.
+- **Android:** EchoWP-Mail erscheint bei Mail-Links, bei „Teilen“ (neue Mail mit Anhang) und beim Öffnen von E-Mail-, Kalender- und Kontaktdateien; der Knopf führt zur Auswahl „Immer“.
+- Geöffnete Dateien: Mails werden angezeigt (Antworten, Weiterleiten, Anhänge speichern, „In Postfach-Ordner ablegen“ – auch ganze mbox-Archive), Termine in einen Kalender übernommen, Kontakte ins Adressbuch
+
 ### Tastatur (Windows)
 Komplett ohne Maus bedienbar, angelehnt an Outlook. Übersicht mit **F1**. Beispiele: ↑/↓ Liste, Eingabe öffnen, Entf löschen, Rücktaste archivieren, Einfg Stern, Strg+R antworten, Strg+N neue Mail, Strg+Eingabe senden, Strg+G Ordner wechseln, Strg+Umschalt+B Adressbuch, Esc zurück.
 
@@ -79,7 +93,7 @@ Ergebnis: Risiko 0–100 (unauffällig / verdächtig / gefährlich), der höhere
 **Newsletter abbestellen** (Alt+5): Nutzt zuerst die Abmeldung, die der Versender in der Kopfzeile `List-Unsubscribe` anbietet – One-Click nach RFC 8058 (direkt, ohne Webseite, wie bei Gmail), sonst Abmelde-Mail vom eigenen Konto oder Abmeldeseite im Browser. Fehlt die Kopfzeile, sucht die App den Abmelde-Link im Text (Wortliste, dann KI); solche Links öffnen sich nur im Browser. Immer mit Rückfrage, bei verdächtigen Mails/Spam mit Warnung; Mail auf Wunsch danach löschen.
 
 ### Abgleich zwischen Geräten
-Konten, Einstellungen, Adressbuch und Gedächtnis liegen AES-256-verschlüsselt in Google Drive (Ordner „EchoWP-Mail“, Scope `drive.file`) und werden zwischen Handy und PC abgeglichen. Alternativ verschlüsselte Sicherungsdatei exportieren/importieren.
+Konten, Einstellungen, Adressbuch, Gedächtnis und Kalender liegen AES-256-verschlüsselt in Google Drive (Ordner „EchoWP-Mail“, Scope `drive.file`) und werden zwischen Handy und PC abgeglichen. Alternativ verschlüsselte Sicherungsdatei exportieren/importieren.
 
 ## Einrichtung
 
@@ -92,7 +106,8 @@ Konten, Einstellungen, Adressbuch und Gedächtnis liegen AES-256-verschlüsselt 
 
 | Version | Neu |
 |---|---|
-| **6.4.1** | „Newsletter abbestellen“: im Dialog zusätzlich „In Spam/Unerwünscht verschieben“ – Mail wandert in den Spam-Ordner des Kontos (WEB.DE „Unerwünscht“, GMX „Spamverdacht“ …), ohne Abmeldung beim Versender |
+| **6.5.0** | **Kalender** wie bei Betterbird: Kalender der Postfächer (CalDAV), Abos (ICS/webcal), CalDAV von Hand und lokale Kalender – jeder wird bewusst angehakt; Termine anlegen mit Wahl des Zielkalenders; Einladungen zusagen/absagen und übernehmen. **„Als Standard-Mail-Programm festlegen“** (Windows: mailto, webcal, .eml/.msg/.mbox/.ics/.vcf; Android: Mail-Links, Teilen, Dateien öffnen) mit Anzeige von Mail-Dateien und Import von Terminen und Kontakten |
+| 6.4.1 | „Newsletter abbestellen“: im Dialog zusätzlich „In Spam/Unerwünscht verschieben“ – Mail wandert in den Spam-Ordner des Kontos (WEB.DE „Unerwünscht“, GMX „Spamverdacht“ …), ohne Abmeldung beim Versender |
 | 6.4.0 | KI-Werkzeug „Newsletter abbestellen“ (One-Click/Abmelde-Mail/Link, sonst Link-Suche per KI). Fix: „Löschen“/„Als gelesen“ in der Benachrichtigung wirkte bei eingefrorener App nicht – Aktion wird jetzt vorgemerkt und per WorkManager nachgeholt, offene Liste passt sich sofort an. Fix: Symbol in der Statusleiste war ein schwarzes Viereck – jetzt eigene weiße Silhouette (auch für den Push-Dienst) |
 | 6.3.0 | Tags: Regeln (Absender/Betreff enthält …) versehen neue Mails beim Eintreffen automatisch mit Tags – als IMAP-Schlagwort auf dem Server (auf allen Geräten sichtbar), bei Gmail zusätzlich als Label; Tags in Liste und Mailansicht, von Hand setzbar; Einstellungen → Tags & Regeln. Update-Hinweis als Laufband oben (Schwarz auf Gelb) |
 | **6.2.4** | „x neu“ in der Kontenübersicht stimmt wieder: Mails, die anderswo gelesen, vom Anbieter verschoben oder gelöscht wurden, werden beim Abgleich mit dem Server herausgenommen |

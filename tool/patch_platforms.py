@@ -83,6 +83,184 @@ def copy_res():
 copy_res()
 
 
+
+# ---------- Android: Standard-Mail-Programm (mailto, Teilen, .eml/.msg/.ics/.vcf, webcal) ----------
+INTENT_FILTERS = """
+            <!-- EchoWP: Mail-Links (mailto) -->
+            <intent-filter>
+                <action android:name="android.intent.action.SENDTO"/>
+                <category android:name="android.intent.category.DEFAULT"/>
+                <data android:scheme="mailto"/>
+            </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW"/>
+                <category android:name="android.intent.category.DEFAULT"/>
+                <category android:name="android.intent.category.BROWSABLE"/>
+                <data android:scheme="mailto"/>
+            </intent-filter>
+            <!-- EchoWP: „Teilen“ → neue Mail mit Anhang/Text -->
+            <intent-filter>
+                <action android:name="android.intent.action.SEND"/>
+                <action android:name="android.intent.action.SEND_MULTIPLE"/>
+                <category android:name="android.intent.category.DEFAULT"/>
+                <data android:mimeType="*/*"/>
+            </intent-filter>
+            <!-- EchoWP: Mail-, Kalender- und Kontaktdateien öffnen -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW"/>
+                <category android:name="android.intent.category.DEFAULT"/>
+                <category android:name="android.intent.category.BROWSABLE"/>
+                <data android:scheme="content"/>
+                <data android:scheme="file"/>
+                <data android:mimeType="message/rfc822"/>
+                <data android:mimeType="application/vnd.ms-outlook"/>
+                <data android:mimeType="application/mbox"/>
+                <data android:mimeType="text/calendar"/>
+                <data android:mimeType="text/x-vcalendar"/>
+                <data android:mimeType="application/ics"/>
+                <data android:mimeType="text/vcard"/>
+                <data android:mimeType="text/x-vcard"/>
+                <data android:mimeType="text/directory"/>
+            </intent-filter>
+            <!-- EchoWP: Kalender-Abos -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW"/>
+                <category android:name="android.intent.category.DEFAULT"/>
+                <category android:name="android.intent.category.BROWSABLE"/>
+                <data android:scheme="webcal"/>
+                <data android:scheme="webcals"/>
+            </intent-filter>
+"""
+
+
+def manifest_open(t: str) -> str:
+    if "EchoWP: Mail-Links" in t:
+        return t
+    if "</activity>" not in t:
+        raise SystemExit("Standard-Mail-Programm: </activity> fehlt im Manifest")
+    return t.replace("</activity>", INTENT_FILTERS.lstrip("\n") + "        </activity>", 1)
+
+
+patch(root / "android/app/src/main/AndroidManifest.xml", manifest_open)
+
+MAIN_ACTIVITY = """package de.echowp.echowp_mail
+
+import android.content.Intent
+import android.net.Uri
+import android.os.Build
+import android.provider.OpenableColumns
+import io.flutter.embedding.android.FlutterActivity
+import io.flutter.embedding.engine.FlutterEngine
+import io.flutter.plugin.common.MethodChannel
+
+// EchoWP: gibt mailto-Links, geteilte und geöffnete Dateien an Dart weiter (Kanal "echowp/open")
+class MainActivity : FlutterActivity() {
+    private var channel: MethodChannel? = null
+    private var pending: Map<String, Any?>? = null
+
+    override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
+        super.configureFlutterEngine(flutterEngine)
+        pending = describe(intent)
+        channel = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "echowp/open").also {
+            it.setMethodCallHandler { call, result ->
+                if (call.method == "initial") {
+                    result.success(pending)
+                    pending = null
+                } else {
+                    result.notImplemented()
+                }
+            }
+        }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        val d = describe(intent) ?: return
+        channel?.invokeMethod("open", d)
+    }
+
+    @Suppress("DEPRECATION")
+    private fun describe(i: Intent?): Map<String, Any?>? {
+        if (i == null) return null
+        val action = i.action ?: return null
+        if (action == Intent.ACTION_MAIN) return null
+        val uris = ArrayList<Uri>()
+        when (action) {
+            Intent.ACTION_SEND -> {
+                val u: Uri? = if (Build.VERSION.SDK_INT >= 33) i.getParcelableExtra(Intent.EXTRA_STREAM, Uri::class.java)
+                              else i.getParcelableExtra(Intent.EXTRA_STREAM)
+                if (u != null) uris.add(u)
+            }
+            Intent.ACTION_SEND_MULTIPLE -> {
+                val l: ArrayList<Uri>? = if (Build.VERSION.SDK_INT >= 33) i.getParcelableArrayListExtra(Intent.EXTRA_STREAM, Uri::class.java)
+                                         else i.getParcelableArrayListExtra(Intent.EXTRA_STREAM)
+                if (l != null) uris.addAll(l)
+            }
+            Intent.ACTION_VIEW -> {
+                val u = i.data
+                if (u != null && u.scheme != "mailto" && u.scheme?.startsWith("webcal") != true) uris.add(u)
+            }
+        }
+        val files = ArrayList<Map<String, Any?>>()
+        for (u in uris) {
+            try { read(u)?.let { files.add(it) } } catch (e: Exception) { }
+        }
+        return mapOf(
+            "action" to action,
+            "data" to i.dataString,
+            "type" to i.type,
+            "to" to i.getStringArrayExtra(Intent.EXTRA_EMAIL)?.toList(),
+            "cc" to i.getStringArrayExtra(Intent.EXTRA_CC)?.toList(),
+            "bcc" to i.getStringArrayExtra(Intent.EXTRA_BCC)?.toList(),
+            "subject" to i.getStringExtra(Intent.EXTRA_SUBJECT),
+            "text" to i.getCharSequenceExtra(Intent.EXTRA_TEXT)?.toString(),
+            "files" to files
+        )
+    }
+
+    private fun read(u: Uri): Map<String, Any?>? {
+        var name: String? = null
+        try {
+            contentResolver.query(u, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c ->
+                if (c.moveToFirst()) name = c.getString(0)
+            }
+        } catch (e: Exception) { }
+        val bytes = contentResolver.openInputStream(u)?.use { s ->
+            val out = java.io.ByteArrayOutputStream()
+            val buf = ByteArray(65536)
+            var total = 0L
+            while (true) {
+                val n = s.read(buf)
+                if (n < 0) break
+                total += n
+                if (total > 100L * 1024 * 1024) return null
+                out.write(buf, 0, n)
+            }
+            out.toByteArray()
+        } ?: return null
+        return mapOf("name" to (name ?: u.lastPathSegment ?: "Datei"), "bytes" to bytes)
+    }
+}
+"""
+
+
+def write_main_activity():
+    base = root / "android/app/src/main/kotlin/de/echowp/echowp_mail"
+    if not (root / "android").exists():
+        print("übersprungen (kein android/): MainActivity")
+        return
+    base.mkdir(parents=True, exist_ok=True)
+    (base / "MainActivity.kt").write_text(MAIN_ACTIVITY, encoding="utf-8")
+    # Eine evtl. vorhandene Java-Variante würde doppelt definieren
+    java = root / "android/app/src/main/java/de/echowp/echowp_mail/MainActivity.java"
+    if java.exists():
+        java.unlink()
+    print("geschrieben: MainActivity.kt (Standard-Mail-Programm)")
+
+
+write_main_activity()
+
 STORE = "../../keystore/echowp-release.jks"
 PW = os.environ.get("ANDROID_KEYSTORE_PASSWORD", "")
 
@@ -318,5 +496,99 @@ def win_spell_cpp(t: str) -> str:
 patch(root / "windows/runner/CMakeLists.txt", win_runner_cmake)
 patch(root / "windows/runner/flutter_window.h", win_spell_h)
 patch(root / "windows/runner/flutter_window.cpp", win_spell_cpp)
+
+
+# ---------- Windows: Standard-Mail-Programm (ein Fenster; Links/Dateien an das laufende Programm) ----------
+SINGLE_INSTANCE = """
+  // EchoWP: Läuft das Programm schon, Link/Datei dorthin geben (Standard-Mail-Programm)
+  if (!command_line_arguments.empty()) {
+    HWND existing = ::FindWindowW(L"FLUTTER_RUNNER_WIN32_WINDOW", L"EchoWP-Mail");
+    if (existing) {
+      std::string joined;
+      for (const auto& a : command_line_arguments) {
+        joined += a;
+        joined.push_back('\\n');
+      }
+      COPYDATASTRUCT cds;
+      cds.dwData = 0xEC40;
+      cds.cbData = static_cast<DWORD>(joined.size());
+      cds.lpData = const_cast<char*>(joined.c_str());
+      DWORD_PTR result = 0;
+      ::SendMessageTimeoutW(existing, WM_COPYDATA, 0, reinterpret_cast<LPARAM>(&cds), SMTO_ABORTIFHUNG, 5000, &result);
+      if (::IsIconic(existing)) ::ShowWindow(existing, SW_RESTORE);
+      ::SetForegroundWindow(existing);
+      ::CoUninitialize();
+      return EXIT_SUCCESS;
+    }
+  }
+"""
+
+
+def win_main_single(t: str) -> str:
+    if "EchoWP: Läuft das Programm schon" in t:
+        return t
+    anchor = "project.set_dart_entrypoint_arguments(std::move(command_line_arguments));"
+    need(t, anchor, "main.cpp")
+    return t.replace("  " + anchor, SINGLE_INSTANCE.lstrip("\n") + "\n  " + anchor, 1)
+
+
+OPEN_HANDLER = """  // EchoWP: zweiter Start mit Link/Datei → Kanal "echowp/open", Methode "args"
+  if (message == WM_COPYDATA) {
+    auto* cds = reinterpret_cast<COPYDATASTRUCT*>(lparam);
+    if (cds != nullptr && cds->dwData == 0xEC40 && open_channel_ && cds->lpData != nullptr) {
+      std::string joined(static_cast<const char*>(cds->lpData), cds->cbData);
+      flutter::EncodableList args;
+      size_t start = 0;
+      while (start < joined.size()) {
+        size_t end = joined.find('\\n', start);
+        if (end == std::string::npos) end = joined.size();
+        if (end > start) args.push_back(flutter::EncodableValue(joined.substr(start, end - start)));
+        start = end + 1;
+      }
+      open_channel_->InvokeMethod("args", std::make_unique<flutter::EncodableValue>(args));
+      return TRUE;
+    }
+  }
+
+"""
+
+
+def win_open_h(t: str) -> str:
+    if "open_channel_" in t:
+        return t
+    need(t, "drop_channel_;", "flutter_window.h")
+    return t.replace(
+        "drop_channel_;",
+        "drop_channel_;\n\n  // Kanal für Links/Dateien eines zweiten Programmstarts\n"
+        "  std::unique_ptr<flutter::MethodChannel<flutter::EncodableValue>> open_channel_;",
+        1,
+    )
+
+
+def win_open_cpp(t: str) -> str:
+    if "echowp/open" in t:
+        return t
+    for a in ["DragAcceptFiles(GetHandle(), TRUE);", "    drop_channel_ = nullptr;",
+              "  return Win32Window::MessageHandler(hwnd, message, wparam, lparam);"]:
+        need(t, a, "flutter_window.cpp")
+    t = t.replace(
+        "DragAcceptFiles(GetHandle(), TRUE);",
+        "DragAcceptFiles(GetHandle(), TRUE);\n"
+        "  open_channel_ = std::make_unique<flutter::MethodChannel<flutter::EncodableValue>>(\n"
+        '      flutter_controller_->engine()->messenger(), "echowp/open",\n'
+        "      &flutter::StandardMethodCodec::GetInstance());",
+        1,
+    )
+    t = t.replace("    drop_channel_ = nullptr;", "    open_channel_ = nullptr;\n    drop_channel_ = nullptr;", 1)
+    return t.replace(
+        "  return Win32Window::MessageHandler(hwnd, message, wparam, lparam);",
+        OPEN_HANDLER + "  return Win32Window::MessageHandler(hwnd, message, wparam, lparam);",
+        1,
+    )
+
+
+patch(root / "windows/runner/main.cpp", win_main_single)
+patch(root / "windows/runner/flutter_window.h", win_open_h)
+patch(root / "windows/runner/flutter_window.cpp", win_open_cpp)
 
 print("Plattform-Anpassungen abgeschlossen.")
