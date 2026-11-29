@@ -174,9 +174,11 @@ class CalendarService extends ChangeNotifier {
     return CalDavClient(httpClient(), u, p);
   }
 
-  /// Kalender eines Postfachs suchen (werden noch nicht hinzugefügt).
-  Future<List<CalDavCalendar>> discoverForAccount(EchoAccount a) =>
-      CalDavClient(httpClient(), a.loginName, a.password).discover(calDavCandidates(a.email, imapHost: a.imapHost));
+  /// Kalender eines Postfachs suchen. [user]/[password] ersetzen die Postfach-Anmeldung, z. B. durch ein
+  /// App-Passwort, das WEB.DE und GMX für den Kalender verlangen.
+  Future<List<CalDavCalendar>> discoverForAccount(EchoAccount a, {String? user, String? password}) =>
+      CalDavClient(httpClient(), user ?? a.loginName, password ?? a.password)
+          .discover(calDavCandidates(a.email, imapHost: a.imapHost));
 
   /// Kalender auf einem frei angegebenen CalDAV-Server suchen.
   Future<List<CalDavCalendar>> discoverAt(String url, String user, String password) {

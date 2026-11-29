@@ -479,7 +479,8 @@ Future<void> setDefaultMailApp(BuildContext context, AppState s) async {
       ),
     );
     if (go != true) return;
-    final (res, err) = await s.whileAway(DefaultMailApp.request);
+    s.toast('Wird bei Windows angemeldet …');
+    final (res, err) = await s.whileAway(DefaultMailApp.request).catchError((Object e) => (DefaultAppResult.failed, '$e'));
     switch (res) {
       case DefaultAppResult.settingsOpened:
         s.toast('Angemeldet – jetzt in den Windows-Einstellungen „EchoWP-Mail“ wählen.');

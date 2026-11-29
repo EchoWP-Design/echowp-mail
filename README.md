@@ -4,7 +4,7 @@
 
 Eigener E-Mail-Client für **Android** und **Windows 11**, bedient wie Aqua Mail, mit KI-Funktionen über die Claude API und dem EchoWP-Design in Schwarz-Gelb.
 
-**Aktuelle Version: 6.5.0** – Download unter [Releases](https://github.com/EchoWP-Design/echowp-mail/releases/latest)
+**Aktuelle Version: 6.5.1** – Download unter [Releases](https://github.com/EchoWP-Design/echowp-mail/releases/latest)
 
 ## Download
 
@@ -106,6 +106,7 @@ Konten, Einstellungen, Adressbuch, Gedächtnis und Kalender liegen AES-256-versc
 
 | Version | Neu |
 |---|---|
+| **6.5.1** | Windows: „Als Standard-Mail-Programm festlegen“ reagiert jetzt auf „Weiter“ (Anmeldung direkt ohne Hilfsprogramm). Kalender von WEB.DE/GMX: Wird das Postfach-Passwort abgelehnt, fragt EchoWP-Mail nach einem App-Passwort und zeigt die Anleitung dazu |
 | **6.5.0** | **Kalender** wie bei Betterbird: Kalender der Postfächer (CalDAV), Abos (ICS/webcal), CalDAV von Hand und lokale Kalender – jeder wird bewusst angehakt; Termine anlegen mit Wahl des Zielkalenders; Einladungen zusagen/absagen und übernehmen. **„Als Standard-Mail-Programm festlegen“** (Windows: mailto, webcal, .eml/.msg/.mbox/.ics/.vcf; Android: Mail-Links, Teilen, Dateien öffnen) mit Anzeige von Mail-Dateien und Import von Terminen und Kontakten |
 | 6.4.1 | „Newsletter abbestellen“: im Dialog zusätzlich „In Spam/Unerwünscht verschieben“ – Mail wandert in den Spam-Ordner des Kontos (WEB.DE „Unerwünscht“, GMX „Spamverdacht“ …), ohne Abmeldung beim Versender |
 | 6.4.0 | KI-Werkzeug „Newsletter abbestellen“ (One-Click/Abmelde-Mail/Link, sonst Link-Suche per KI). Fix: „Löschen“/„Als gelesen“ in der Benachrichtigung wirkte bei eingefrorener App nicht – Aktion wird jetzt vorgemerkt und per WorkManager nachgeholt, offene Liste passt sich sofort an. Fix: Symbol in der Statusleiste war ein schwarzes Viereck – jetzt eigene weiße Silhouette (auch für den Push-Dienst) |

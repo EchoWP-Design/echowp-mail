@@ -1,9 +1,8 @@
-import 'dart:convert';
 import 'dart:io';
 
 import 'package:android_intent_plus/android_intent.dart';
-import 'package:path_provider/path_provider.dart';
-import 'package:url_launcher/url_launcher.dart';
+
+import 'win_registry.dart';
 
 /// Dateitypen, die EchoWP-Mail öffnen kann (Windows-Endung → Beschreibung).
 const handledExtensions = <String, String>{
@@ -26,19 +25,15 @@ const _clientKey = r'Software\Clients\Mail\EchoWP-Mail';
 
 String _regStr(String v) => '"${v.replaceAll(r'\', r'\\').replaceAll('"', r'\"')}"';
 
-/// Inhalt einer .reg-Datei, die EchoWP-Mail für den angemeldeten Benutzer (ohne Adminrechte) als
+/// Registry-Einträge (unter HKEY_CURRENT_USER, ohne Adminrechte), mit denen sich EchoWP-Mail als
 /// Mail-Programm, für mailto-Links und für die Dateitypen anmeldet. Die eigentliche Wahl als
 /// Standard trifft Windows 10/11 nur in den Einstellungen („Standard-Apps“).
-String windowsRegistration(String exePath) {
+List<(String, Map<String, String>)> windowsRegistryEntries(String exePath) {
   final exe = exePath;
   final open = '"$exe" "%1"';
   final icon = '"$exe",0';
-  final b = StringBuffer('Windows Registry Editor Version 5.00\r\n\r\n');
-  void key(String k, Map<String, String> values) {
-    b.write('[HKEY_CURRENT_USER\\$k]\r\n');
-    values.forEach((name, v) => b.write('${name == '@' ? '@' : _regStr(name)}=${_regStr(v)}\r\n'));
-    b.write('\r\n');
-  }
+  final out = <(String, Map<String, String>)>[];
+  void key(String k, Map<String, String> values) => out.add((k, values));
 
   // Programm-IDs für Protokolle
   handledProtocols.forEach((proto, desc) {
@@ -74,6 +69,17 @@ String windowsRegistration(String exePath) {
   final exeName = exe.split(RegExp(r'[\\/]')).last;
   key('Software\\Classes\\Applications\\$exeName\\shell\\open\\command', {'@': open});
   key('Software\\Classes\\Applications\\$exeName\\SupportedTypes', {for (final ext in handledExtensions.keys) ext: ''});
+  return out;
+}
+
+/// Dieselben Einträge als .reg-Text (zur Kontrolle und für Tests).
+String windowsRegistration(String exePath) {
+  final b = StringBuffer('Windows Registry Editor Version 5.00\r\n\r\n');
+  for (final (k, values) in windowsRegistryEntries(exePath)) {
+    b.write('[HKEY_CURRENT_USER\\$k]\r\n');
+    values.forEach((name, v) => b.write('${name == '@' ? '@' : _regStr(name)}=${_regStr(v)}\r\n'));
+    b.write('\r\n');
+  }
   return b.toString();
 }
 
@@ -92,37 +98,16 @@ class DefaultMailApp {
   }
 
   static Future<(DefaultAppResult, String?)> _windows() async {
-    try {
-      final dir = await getTemporaryDirectory();
-      final file = File('${dir.path}${Platform.pathSeparator}echowp-mail-standard.reg');
-      // .reg-Dateien erwartet Windows als UTF-16 LE mit BOM
-      final text = windowsRegistration(Platform.resolvedExecutable);
-      final bytes = <int>[0xFF, 0xFE];
-      for (final c in text.codeUnits) {
-        bytes
-          ..add(c & 0xFF)
-          ..add(c >> 8);
-      }
-      await file.writeAsBytes(bytes, flush: true);
-      final r = await Process.run('reg', ['import', file.path], stdoutEncoding: utf8, stderrEncoding: utf8);
-      try {
-        await file.delete();
-      } catch (_) {}
-      if (r.exitCode != 0) return (DefaultAppResult.failed, '${r.stderr}'.trim());
-      // Explorer über die neuen Zuordnungen informieren (Symbole, „Öffnen mit“)
-      try {
-        await Process.run('ie4uinit.exe', ['-show']);
-      } catch (_) {}
-      // Windows 11 / 10: Einstellungsseite direkt für EchoWP-Mail
-      for (final u in ['ms-settings:defaultapps?registeredAppUser=$_app', 'ms-settings:defaultapps']) {
-        try {
-          if (await launchUrl(Uri.parse(u))) return (DefaultAppResult.settingsOpened, null);
-        } catch (_) {}
-      }
-      return (DefaultAppResult.registeredOnly, null);
-    } catch (e) {
-      return (DefaultAppResult.failed, '$e');
+    // Direkt über die Windows-Schnittstelle schreiben (früher „reg import“ als Hilfsprogramm, das in
+    // der installierten Version hängen bleiben konnte – dann passierte nach „Weiter“ nichts).
+    final err = writeRegistryHkcu(windowsRegistryEntries(Platform.resolvedExecutable));
+    if (err != null) return (DefaultAppResult.failed, err);
+    notifyAssociationsChanged();
+    // Windows 11 / 10: Einstellungsseite direkt für EchoWP-Mail, sonst die allgemeine Seite
+    for (final u in ['ms-settings:defaultapps?registeredAppUser=$_app', 'ms-settings:defaultapps']) {
+      if (shellOpen(u)) return (DefaultAppResult.settingsOpened, null);
     }
+    return (DefaultAppResult.registeredOnly, null);
   }
 
   static Future<(DefaultAppResult, String?)> _android() async {
