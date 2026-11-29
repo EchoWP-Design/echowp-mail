@@ -5,6 +5,7 @@ import 'package:provider/provider.dart';
 import '../app_state.dart';
 import '../models.dart';
 import '../screens/account_edit_screen.dart';
+import '../screens/calendar_screen.dart';
 import '../screens/contacts_screen.dart';
 import '../screens/settings_screen.dart';
 import 'common.dart';
@@ -61,6 +62,12 @@ class FolderPane extends StatelessWidget {
           for (final acc in s.accounts) _AccountBlock(acc: acc, onDone: done, onPush: push),
           const SizedBox(height: 4),
           const Divider(),
+          ListTile(
+            key: const ValueKey('nav-calendar'),
+            leading: const Icon(Icons.calendar_month_outlined),
+            title: const Text('Kalender'),
+            onTap: () => push(const CalendarScreen()),
+          ),
           ListTile(
             leading: const Icon(Icons.contacts_outlined),
             title: const Text('Adressbuch'),

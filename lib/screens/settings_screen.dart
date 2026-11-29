@@ -7,12 +7,14 @@ import 'package:provider/provider.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../app_state.dart';
+import '../default_app.dart';
 import '../models.dart';
 import '../spell.dart';
 import '../updater.dart';
 import '../widgets/common.dart';
 import '../widgets/shortcuts_help.dart';
 import 'account_edit_screen.dart';
+import 'calendars_screen.dart';
 import 'drive_sync_screen.dart';
 import 'pgp_screen.dart';
 import 'tag_rules_screen.dart';
@@ -64,6 +66,29 @@ class SettingsScreen extends StatelessWidget {
           title: const Text('Konto hinzufügen'),
           onTap: () =>
               Navigator.push(context, MaterialPageRoute(builder: (_) => const AccountEditScreen())),
+        ),
+        if (DefaultMailApp.supported) ...[
+          header('Standard-Programm'),
+          ListTile(
+            key: const ValueKey('settings-default-app'),
+            leading: const Icon(Icons.mark_email_read_outlined),
+            title: const Text('Als Standard-Mail-Programm festlegen'),
+            subtitle: Text(Platform.isWindows
+                ? 'Mail-Links (mailto) und Dateien ${handledExtensions.keys.join(', ')} sowie Kalender-Abos (webcal) '
+                    'mit EchoWP-Mail öffnen'
+                : 'Mail-Links, „Teilen“ als Mail sowie E-Mail-, Kalender- und Kontaktdateien mit EchoWP-Mail öffnen'),
+            trailing: const Icon(Icons.chevron_right),
+            onTap: () => setDefaultMailApp(context, s),
+          ),
+        ],
+        header('Kalender'),
+        ListTile(
+          key: const ValueKey('settings-calendars'),
+          leading: const Icon(Icons.edit_calendar_outlined),
+          title: const Text('Kalender verwalten'),
+          subtitle: Text('${s.calendar.active.length} von ${s.calendar.sources.length} Kalendern angehakt'),
+          trailing: const Icon(Icons.chevron_right),
+          onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const CalendarsScreen())),
         ),
         header('Wischgesten'),
         swipeTile('Nach rechts wischen', st.swipeRight, (v) => st.swipeRight = v),
@@ -431,5 +456,65 @@ class _UpdateTile extends StatelessWidget {
           ),
         ),
     ]);
+  }
+}
+
+
+/// „Als Standard-Mail-Programm festlegen“: erklärt kurz, was passiert, und öffnet die passende Systemseite.
+Future<void> setDefaultMailApp(BuildContext context, AppState s) async {
+  if (Platform.isWindows) {
+    final go = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Als Standard-Mail-Programm festlegen'),
+        content: const Text('EchoWP-Mail meldet sich bei Windows für Mail-Links (mailto), Kalender-Abos (webcal) '
+            'und die Dateitypen .eml, .msg, .mbox, .ics und .vcf an.\n\n'
+            'Danach öffnet sich die Windows-Einstellung „Standard-Apps“. Dort bei „E-Mail“ bzw. bei den einzelnen '
+            'Dateitypen „EchoWP-Mail“ auswählen – das letzte Wort hat aus Sicherheitsgründen immer Windows.'),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Abbrechen')),
+          FilledButton(
+              key: const ValueKey('default-app-go'), onPressed: () => Navigator.pop(ctx, true), child: const Text('Weiter')),
+        ],
+      ),
+    );
+    if (go != true) return;
+    final (res, err) = await s.whileAway(DefaultMailApp.request);
+    switch (res) {
+      case DefaultAppResult.settingsOpened:
+        s.toast('Angemeldet – jetzt in den Windows-Einstellungen „EchoWP-Mail“ wählen.');
+      case DefaultAppResult.registeredOnly:
+        s.toast('Angemeldet. Bitte unter Einstellungen → Apps → Standard-Apps „EchoWP-Mail“ wählen.');
+      case DefaultAppResult.failed:
+        s.toast('Anmeldung bei Windows fehlgeschlagen${err == null || err.isEmpty ? '' : ': $err'}');
+      case DefaultAppResult.unsupported:
+        break;
+    }
+    return;
+  }
+  if (!Platform.isAndroid) return;
+  final choice = await showDialog<String>(
+    context: context,
+    builder: (ctx) => AlertDialog(
+      title: const Text('Als Standard-Mail-Programm festlegen'),
+      content: const Text('Android lässt Apps diese Einstellung nicht selbst ändern. So geht es:\n\n'
+          '1. „Mail-Link testen“ antippen.\n'
+          '2. In der Auswahl „EchoWP-Mail“ und dann „Immer“ wählen.\n\n'
+          'Erscheint keine Auswahl, ist eine andere App fest eingestellt (z. B. Gmail): Dann in den '
+          'Android-Einstellungen bei dieser App unter „Standardmäßig öffnen“ die Standardeinstellungen löschen '
+          'und es erneut versuchen.\n\n'
+          'Für .eml-, .ics- und .vcf-Dateien fragt Android beim ersten Öffnen ebenso nach.'),
+      actions: [
+        TextButton(onPressed: () => Navigator.pop(ctx, 'settings'), child: const Text('Android-Einstellungen')),
+        FilledButton(
+            key: const ValueKey('default-app-test'), onPressed: () => Navigator.pop(ctx, 'test'), child: const Text('Mail-Link testen')),
+      ],
+    ),
+  );
+  try {
+    if (choice == 'test') await s.whileAway(DefaultMailApp.androidTestMailto);
+    if (choice == 'settings') await s.whileAway(DefaultMailApp.request);
+  } catch (e) {
+    s.toast(AppState.errText(e));
   }
 }

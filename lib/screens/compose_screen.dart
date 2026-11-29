@@ -27,6 +27,10 @@ class ComposeScreen extends StatefulWidget {
   final String? initialText;
   final String? accountId;
   final String? initialTo;
+  /// Von mailto-Links oder „Teilen“ anderer Apps.
+  final String? initialCc;
+  final String? initialBcc;
+  final String? initialSubject;
   /// Anhänge, die schon beim Öffnen dabei sind (z. B. per Drag & Drop aufs Hauptfenster).
   final List<(String, Uint8List)> initialAttachments;
   const ComposeScreen(
@@ -36,6 +40,9 @@ class ComposeScreen extends StatefulWidget {
       this.initialText,
       this.accountId,
       this.initialTo,
+      this.initialCc,
+      this.initialBcc,
+      this.initialSubject,
       this.initialAttachments = const []});
 
   /// Volle Ansicht wie Thunderbird/Betterbird (Menü-, Symbol- und Formatleiste, Kontakte-Leiste)
@@ -85,6 +92,15 @@ class _ComposeScreenState extends State<ComposeScreen> {
     final acc = s.account(_accountId)!;
     final own = s.accounts.map((a) => a.email.toLowerCase()).toSet();
     if (widget.initialTo != null) _to.text = widget.initialTo!;
+    if ((widget.initialCc ?? '').isNotEmpty) {
+      _cc.text = widget.initialCc!;
+      _showCc = true;
+    }
+    if ((widget.initialBcc ?? '').isNotEmpty) {
+      _bcc.text = widget.initialBcc!;
+      _showBcc = true;
+    }
+    if (widget.initialSubject != null) _subject.text = widget.initialSubject!;
     _attachments.addAll(widget.initialAttachments);
     FileDrop.listen(_onDrop);
     final st = s.settings;
