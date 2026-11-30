@@ -11,6 +11,7 @@ import 'package:url_launcher/url_launcher.dart';
 import '../app_state.dart';
 import '../calendar/calendar_models.dart';
 import '../calendar/invites.dart';
+import '../html_prepare.dart';
 import '../mail_service.dart';
 import '../models.dart';
 import '../pgp.dart';
@@ -56,15 +57,37 @@ class _MessageViewState extends State<MessageView> {
   bool _showHtml = true;
   bool _loadImages = false;
 
-  static final _remoteImg = RegExp(r'''<img\b[^>]*\bsrc\s*=\s*["']?\s*(https?:)?//[^>]*>''', caseSensitive: false);
-  static final _remoteCss = RegExp(r'''url\(\s*["']?\s*(https?:)?//[^)]*\)''', caseSensitive: false);
+  MailDetail? _prepFor;
+  bool? _prepImages;
+  PreparedHtml? _prep;
+  bool _prepFailed = false;
 
-  /// Externe Bilder (Tracking-Pixel) werden erst nach Freigabe geladen.
-  String _safeHtml(String html) {
-    if (_loadImages) return html;
-    return html
-        .replaceAll(_remoteImg, '<span style="color:#888">[Bild]</span>')
-        .replaceAll(_remoteCss, 'none');
+  /// Aufbereitetes HTML der Mail (einmal je Mail und Bilder-Einstellung, große Mails im Hintergrund).
+  /// Liefert null, solange die Aufbereitung läuft.
+  PreparedHtml? _prepared(MailDetail d) {
+    if (identical(_prepFor, d) && _prepImages == _loadImages) return _prep;
+    final images = _loadImages;
+    _prepFor = d;
+    _prepImages = images;
+    _prep = null;
+    _prepFailed = false;
+    var sync = true;
+    bool current() => identical(_prepFor, d) && _prepImages == images;
+    try {
+      prepareMailHtmlAsync(d.html!, loadImages: images).then((p) {
+        if (!current()) return;
+        _prep = p;
+        if (!sync && mounted) setState(() {});
+      }, onError: (_) {
+        if (!current()) return;
+        _prepFailed = true;
+        if (!sync && mounted) setState(() {});
+      });
+    } catch (_) {
+      _prepFailed = true;
+    }
+    sync = false;
+    return _prep;
   }
 
   Future<bool> _openLink(String url) async {
@@ -613,7 +636,8 @@ class _MessageViewState extends State<MessageView> {
           const SizedBox(height: 12),
           const Divider(),
           const SizedBox(height: 12),
-          if (_showHtml && d.html != null && !_loadImages && !(d.pgp.isEncrypted && !d.pgp.decrypted) && (_remoteImg.hasMatch(d.html!) || _remoteCss.hasMatch(d.html!)))
+          if (_showHtml && d.html != null && !_loadImages && !(d.pgp.isEncrypted && !d.pgp.decrypted) &&
+              (_prepared(d)?.hasRemote ?? false))
             Padding(
               padding: const EdgeInsets.only(bottom: 8),
               child: Row(children: [
@@ -625,19 +649,28 @@ class _MessageViewState extends State<MessageView> {
             ),
           if (d.pgp.isEncrypted && !d.pgp.decrypted)
             const SizedBox.shrink()
-          else if (_showHtml && d.html != null)
-            Container(
-              color: Colors.white,
-              padding: const EdgeInsets.all(8),
-              child: DefaultTextStyle(
-                style: const TextStyle(color: Colors.black87, fontSize: 15),
-                child: HtmlWidget(
-                  _safeHtml(d.html!),
-                  textStyle: const TextStyle(color: Colors.black87, fontSize: 15),
-                  onTapUrl: _openLink,
-                ),
-              ),
-            )
+          else if (_showHtml && d.html != null && !(_prepared(d) == null && _prepFailed))
+            _prep == null
+                ? const Padding(
+                    key: ValueKey('html-preparing'),
+                    padding: EdgeInsets.symmetric(vertical: 24),
+                    child: LinearProgressIndicator(),
+                  )
+                : RepaintBoundary(
+                    child: Container(
+                      color: Colors.white,
+                      padding: const EdgeInsets.all(8),
+                      child: DefaultTextStyle(
+                        style: const TextStyle(color: Colors.black87, fontSize: 15),
+                        child: HtmlWidget(
+                          _prep!.html,
+                          key: ObjectKey(_prep),
+                          textStyle: const TextStyle(color: Colors.black87, fontSize: 15),
+                          onTapUrl: _openLink,
+                        ),
+                      ),
+                    ),
+                  )
           else
             Text(d.text, style: theme.textTheme.bodyLarge),
         ],

@@ -64,6 +64,32 @@ class AppState extends ChangeNotifier {
   final Set<String> selection = {};
   MailItem? openItem;
 
+  /// Mails, die gerade gelöscht/verschoben werden (Rückgängig-Frist oder Server noch nicht fertig).
+  /// Ein Abruf in dieser Zeit holt sie sonst vom Server zurück in die Liste.
+  /// Wert null = Auftrag läuft noch, sonst: bis wann sie noch ausgeblendet bleiben.
+  final Map<String, DateTime?> _removing = {};
+
+  /// Wartende Lösch-/Verschiebe-Aufträge (laufen nach der Rückgängig-Frist oder sofort beim Verlassen der App).
+  final List<Future<void> Function()> _pendingRemovals = [];
+
+  bool isRemoving(MailItem i) {
+    if (!_removing.containsKey(i.key)) return false;
+    final until = _removing[i.key];
+    if (until == null || DateTime.now().isBefore(until)) return true;
+    _removing.remove(i.key);
+    return false;
+  }
+
+  List<MailItem> _withoutRemoving(Iterable<MailItem> list) =>
+      _removing.isEmpty ? list.toList() : list.where((i) => !isRemoving(i)).toList();
+
+  /// App geht in den Hintergrund: wartende Löschaufträge sofort ausführen,
+  /// damit sie nicht verloren gehen, falls Android die App beendet.
+  Future<void> flushPendingRemovals() async {
+    final jobs = List.of(_pendingRemovals);
+    await Future.wait(jobs.map((j) => j()));
+  }
+
   Timer? _pollTimer;
 
   /// Ungelesene Mails: Konto → Ordnerpfad → Anzahl
@@ -404,7 +430,7 @@ class AppState extends ChangeNotifier {
       }
     }
     all.sort(_byDate);
-    items = all;
+    items = _withoutRemoving(all);
     // Inzwischen (z. B. auf einem anderen Gerät) gelesene Mails zählen nicht mehr als neu
     _dropNew(all.where((i) => i.seen));
     for (final t in targets) {
@@ -432,7 +458,7 @@ class AppState extends ChangeNotifier {
       } catch (_) {}
     }));
     final keys = items.map((i) => i.key).toSet();
-    items.addAll(more.where((m) => !keys.contains(m.key)));
+    items.addAll(_withoutRemoving(more.where((m) => !keys.contains(m.key))));
     items.sort(_byDate);
     hasMore = _lowest.values.any((v) => v > 1);
     loadingMore = false;
@@ -468,7 +494,7 @@ class AppState extends ChangeNotifier {
       }
     }));
     all.sort(_byDate);
-    items = all;
+    items = _withoutRemoving(all);
     hasMore = false;
     error = errors.isEmpty ? null : errors.join('\n');
     loading = false;
@@ -645,7 +671,33 @@ class AppState extends ChangeNotifier {
     selection.removeAll(keys);
     notifyListeners();
 
+    for (final k in keys) {
+      _removing[k] = null;
+    }
     var undone = false;
+    var started = false;
+    Future<void> run() async {
+      if (undone || started) return;
+      started = true;
+      _pendingRemovals.remove(run);
+      try {
+        await _execute(removed, action, target);
+        for (final acc in removed.map((r) => r.accountId).toSet()) {
+          _scheduleCounts(acc);
+        }
+        // Abrufe, die noch vor dem Löschen beim Server waren, sollen die Mails nicht zurückbringen
+        final until = DateTime.now().add(const Duration(seconds: 15));
+        for (final k in keys) {
+          _removing[k] = until;
+        }
+      } catch (e) {
+        keys.forEach(_removing.remove);
+        toast('Aktion fehlgeschlagen: ${errText(e)}');
+        refresh();
+      }
+    }
+
+    _pendingRemovals.add(run);
     final label = switch (action) {
       SwipeAction.delete => 'gelöscht',
       SwipeAction.archive => 'archiviert',
@@ -660,7 +712,13 @@ class AppState extends ChangeNotifier {
       action: SnackBarAction(
         label: 'Rückgängig',
         onPressed: () {
+          if (started) {
+            toast('Schon ausgeführt – bitte im Zielordner zurückholen.');
+            return;
+          }
           undone = true;
+          _pendingRemovals.remove(run);
+          keys.forEach(_removing.remove);
           for (final r in removed.where((r) => !r.seen)) {
             _adjustUnread(r, 1);
           }
@@ -679,18 +737,7 @@ class AppState extends ChangeNotifier {
         messengerKey.currentState?.hideCurrentSnackBar();
       }
     });
-    Future.delayed(const Duration(milliseconds: 4500), () async {
-      if (undone) return;
-      try {
-        await _execute(removed, action, target);
-        for (final acc in removed.map((r) => r.accountId).toSet()) {
-          _scheduleCounts(acc);
-        }
-      } catch (e) {
-        toast('Aktion fehlgeschlagen: ${errText(e)}');
-        refresh();
-      }
-    });
+    Future.delayed(const Duration(milliseconds: 4500), run);
   }
 
   String _folderName(String accountId, String path) => folder(accountId, path)?.displayName ?? path;
@@ -1489,7 +1536,7 @@ class AppState extends ChangeNotifier {
     reloadNew();
     if (!showsFolder(accountId, path) || searchQuery != null) return;
     final keys = items.map((i) => i.key).toSet();
-    items.addAll(news.where((n) => !keys.contains(n.key)));
+    items.addAll(_withoutRemoving(news.where((n) => !keys.contains(n.key))));
     items.sort(_byDate);
     notifyListeners();
   }

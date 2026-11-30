@@ -363,6 +363,8 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state == AppLifecycleState.paused || state == AppLifecycleState.hidden) {
       _backgroundSince ??= DateTime.now();
+      // Gelöschte Mails nicht erst nach der Rückgängig-Frist löschen – Android beendet die App evtl. vorher
+      if (state == AppLifecycleState.paused) context.read<AppState>().flushPendingRemovals();
     } else if (state == AppLifecycleState.resumed) {
       final s = context.read<AppState>();
       final since = _backgroundSince;

@@ -331,8 +331,28 @@ class AccountConnection {
   /// damit nachfolgende Abrufe nicht endlos warten.
   static const opTimeout = Duration(seconds: 60);
 
+  /// Nach so langer Pause wird die Verbindung erst kurz geprüft (NOOP): Mobilfunk/Standby
+  /// trennen Verbindungen oft still, der nächste Befehl hinge sonst bis [opTimeout].
+  static const idleCheckAfter = Duration(seconds: 90);
+  static const idleCheckTimeout = Duration(seconds: 8);
+  DateTime _lastUse = DateTime.now();
+
+  Future<em.ImapClient> _ensureAlive() async {
+    final c = _client;
+    if (c != null && c.isLoggedIn && DateTime.now().difference(_lastUse) > idleCheckAfter) {
+      try {
+        await c.noop().timeout(idleCheckTimeout);
+      } catch (_) {
+        _reset();
+      }
+    }
+    return _ensure();
+  }
+
   Future<T> _run<T>(Future<T> Function(em.ImapClient c) fn) => _lock.run(() async {
-        Future<T> once() => (() async => fn(await _ensure()))().timeout(opTimeout);
+        Future<T> once() => (() async => fn(await _ensureAlive()))()
+            .timeout(opTimeout)
+            .whenComplete(() => _lastUse = DateTime.now());
         try {
           return await once();
         } on TimeoutException {
