@@ -2,9 +2,9 @@
 
 # EchoWP-Mail
 
-Eigener E-Mail-Client für **Android** und **Windows 11**, bedient wie Aqua Mail, mit KI-Funktionen über die Claude API und dem EchoWP-Design in Schwarz-Gelb.
+Eigener E-Mail-Client für **Android** und **Windows 11** mit mehreren Konten, Push, Kalender, OpenPGP und KI-Funktionen über die Claude API und dem EchoWP-Design in Schwarz-Gelb.
 
-**Aktuelle Version: 6.6.2** – Download unter [Releases](https://github.com/EchoWP-Design/echowp-mail/releases/latest)
+**Aktuelle Version: 6.6.3** – Download unter [Releases](https://github.com/EchoWP-Design/echowp-mail/releases/latest)
 
 ## Download
 
@@ -106,7 +106,8 @@ Konten, Einstellungen, Adressbuch, Gedächtnis und Kalender liegen AES-256-versc
 
 | Version | Neu |
 |---|---|
-| **6.6.2** | Sicherheit Kalender: Bei der Kalendersuche geht das Passwort nur noch an einen Server, der ausdrücklich danach fragt, nie über unverschlüsseltes http und nie an einen fremden Server nach einer Weiterleitung (gilt auch für Kalender-Abos mit Anmeldung). Sicherheit Anhänge: Direkt öffnen lassen sich nur noch bekannte harmlose Dateitypen (PDF, Bilder, Office ohne Makros, Text, Audio, Video, ZIP), alles andere nur speichern; Namenstricks wie „Rechnung.exe.“ (Punkt am Ende), unsichtbare Richtungszeichen und Windows-Gerätenamen (CON, NUL …) werden entschärft |
+| **6.6.3** | Einstellungen → Über: **Lizenzen** (alle verwendeten Open-Source-Bausteine mit Lizenztext) und Link zur **Datenschutzerklärung**. OpenPGP: Steht in einer Mail Text vor oder nach einem signierten bzw. verschlüsselten Block, zeigt die App ihn abgesetzt und gekennzeichnet („Nicht von der Signatur erfasst“) statt vermischt unter „Signatur gültig“. Build: feste Versionen aller Bausteine (`pubspec.lock`) und feste Flutter-Version |
+| 6.6.2 | Sicherheit Kalender: Bei der Kalendersuche geht das Passwort nur noch an einen Server, der ausdrücklich danach fragt, nie über unverschlüsseltes http und nie an einen fremden Server nach einer Weiterleitung (gilt auch für Kalender-Abos mit Anmeldung). Sicherheit Anhänge: Direkt öffnen lassen sich nur noch bekannte harmlose Dateitypen (PDF, Bilder, Office ohne Makros, Text, Audio, Video, ZIP), alles andere nur speichern; Namenstricks wie „Rechnung.exe.“ (Punkt am Ende), unsichtbare Richtungszeichen und Windows-Gerätenamen (CON, NUL …) werden entschärft |
 | 6.6.1 | Fix: „Aktuell“ blieb bei „Server antwortet langsam“ leer. Ein neuer Abruf (Push, Rückkehr in die App) verwarf das Ergebnis des noch laufenden und stellte sich dahinter an – jetzt läuft je Ansicht nur ein Abruf. Mails eines Kontos erscheinen, sobald es antwortet, auch wenn ein anderes noch hängt; die Anzeige nennt das wartende Konto und endet spätestens nach 30 s mit „Keine Antwort von …“. Die sichtbare Liste hat Vorrang vor Hintergrundarbeit (Zähler, Abgleich). Fix Antworten: Absenderadressen mit Namen (z. B. „Muster, Max“ oder Name und Adresse ohne spitze Klammern) werden sauber übernommen statt beim Senden als „Ungültige Adresse“ abgelehnt |
 | 6.6.0 | Anhänge (PDF, Bilder, Office …) öffnen sich per Antippen im passenden Programm (Android-App bzw. Windows-Standardprogramm), der Pfeil daneben speichert; ausführbare Dateien, Makro-Dokumente und Webseiten werden aus Sicherheitsgründen nur gespeichert. Fix: „Ordner konnten nicht geladen werden“ blieb hängen – die App versucht es jetzt selbst erneut (mit Knopf „Erneut versuchen“), zeigt bis dahin die zuletzt bekannten Ordner und lässt bei nicht erreichbarem Server keine Aufträge mehr auflaufen. Spam/Unerwünscht wird beim Öffnen sofort frisch abgerufen und gezählt (im Hintergrund weiter nicht) |
 | **6.5.3** | Fix Windows: Konto ließ sich auf einem frisch eingerichteten PC nicht einbinden („CERTIFICATE_VERIFY_FAILED: unable to get local issuer certificate“). Windows lädt manche Stammzertifikate erst bei Bedarf nach – die App lässt das Zertifikat jetzt von Windows prüfen (lädt es dabei nach) und verbindet sich erneut; die Prüfung wird nie abgeschaltet. Verständlichere Fehlermeldung bei Zertifikatsproblemen (z. B. Virenscanner) |
