@@ -420,12 +420,27 @@ class SecurityCheck {
   }
 }
 
-/// Darf ein Anhang direkt mit dem System-Programm geöffnet werden? Ausführbare Dateien,
-/// Datenträgerabbilder, Makro-Dokumente und Webseiten nicht – die lassen sich nur speichern.
+/// Dateitypen, die direkt mit dem System-Programm geöffnet werden dürfen: Dokumente ohne Makros,
+/// Bilder, Text, Audio/Video, ZIP (zeigt Windows/Android nur an). Alles andere – auch Typen, die
+/// hier niemand kennt – lässt sich nur speichern. (Früher eine Sperrliste: die war nie vollständig,
+/// z. B. .msc, .inf, .application, .mht, .iqy wurden direkt gestartet.)
+const _openableExt = {
+  'pdf',
+  'jpg', 'jpeg', 'png', 'gif', 'webp', 'heic', 'heif', 'bmp', 'tif', 'tiff',
+  'txt', 'csv', 'log', 'md',
+  'doc', 'docx', 'xls', 'xlsx', 'ppt', 'pptx', 'pps', 'ppsx', 'odt', 'ods', 'odp', 'rtf',
+  'mp3', 'm4a', 'wav', 'ogg', 'oga', 'opus', 'flac', 'aac',
+  'mp4', 'm4v', 'mov', 'webm', 'mkv', 'avi', '3gp',
+  'zip', 'ics', 'vcf', 'eml', 'msg',
+};
+
+/// Darf ein Anhang direkt mit dem System-Programm geöffnet werden? Nur bekannte harmlose Typen
+/// ([_openableExt]); ausführbare Dateien, Skripte, Makro-Dokumente, Webseiten und alles Unbekannte
+/// lassen sich nur speichern. Der Name wird vorher so bereinigt, wie Windows ihn speichert
+/// („Rechnung.exe.“ → „Rechnung.exe“).
 bool attachmentOpenable(String name) {
-  final n = name.toLowerCase().trim();
+  final n = name.toLowerCase().trim().replaceAll(RegExp(r'[.\s]+$'), '');
   final dot = n.lastIndexOf('.');
-  if (dot < 0) return true;
-  final ext = n.substring(dot + 1);
-  return !(_dangerousExt.contains(ext) || _diskImageExt.contains(ext) || _macroExt.contains(ext) || _htmlExt.contains(ext));
+  if (dot < 0) return n.isNotEmpty; // ohne Endung: Windows/Android fragen nach dem Programm
+  return _openableExt.contains(n.substring(dot + 1));
 }

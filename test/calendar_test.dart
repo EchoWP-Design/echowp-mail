@@ -171,6 +171,8 @@ void main() {
       final calls = <String>[];
       final client = MockClient((req) async {
         calls.add('${req.method} ${req.url.path} ${req.headers['Depth']}');
+        // Kalendersuche: Passwort erst, wenn der Server danach fragt
+        if (req.headers['Authorization'] == null) return http.Response('', 401);
         expect(req.headers['Authorization'], 'Basic ${base64Encode(utf8.encode('jan@x.de:geheim'))}');
         if (req.url.path == '/.well-known/caldav') {
           return http.Response('', 301, headers: {'location': '/dav/'});
@@ -193,6 +195,89 @@ void main() {
       expect(found.single.url, 'https://x.de/dav/jan/privat/');
       expect(found.single.color, 0xFFFF8800);
       expect(calls.first, startsWith('PROPFIND /.well-known/caldav'));
+    });
+
+    group('Passwort nur an den richtigen Server', () {
+      final auth = 'Basic ${base64Encode(utf8.encode('jan@x.de:geheim'))}';
+      const ok207 =
+          '<d:multistatus xmlns:d="DAV:" xmlns:c="urn:ietf:params:xml:ns:caldav"><d:response><d:href>/k/</d:href><d:propstat><d:prop><d:resourcetype><d:collection/><c:calendar/></d:resourcetype><d:displayname>K</d:displayname></d:prop><d:status>HTTP/1.1 200 OK</d:status></d:propstat></d:response></d:multistatus>';
+
+      test('geratene Adresse ohne Anmeldung bekommt kein Passwort', () async {
+        final seen = <String?>[];
+        final client = MockClient((req) async {
+          seen.add(req.headers['Authorization']);
+          return http.Response('', 404);
+        });
+        await CalDavClient(client, 'jan@x.de', 'geheim')
+            .discover(['https://x.de/.well-known/caldav'])
+            .catchError((_) => <CalDavCalendar>[]);
+        expect(seen, isNotEmpty);
+        expect(seen.every((h) => h == null), isTrue);
+      });
+
+      test('Weiterleitung zu fremdem Server: kein Passwort, verständlicher Fehler', () async {
+        final hosts = <String, String?>{};
+        final client = MockClient((req) async {
+          hosts['${req.url.scheme}://${req.url.host}${req.url.path}'] = req.headers['Authorization'];
+          if (req.url.host == 'x.de') return http.Response('', 301, headers: {'location': 'https://boese.example/dav/'});
+          return http.Response('', 401, headers: {'www-authenticate': 'Basic realm="x"'});
+        });
+        await expectLater(CalDavClient(client, 'jan@x.de', 'geheim').discover(['https://x.de/.well-known/caldav']),
+            throwsA(isA<CalDavException>()));
+        expect(hosts['https://boese.example/dav/'], isNull);
+        expect(hosts.values.every((h) => h == null), isTrue);
+      });
+
+      test('Weiterleitung auf http: kein Passwort', () async {
+        final seen = <String, String?>{};
+        final client = MockClient((req) async {
+          seen['${req.url.scheme}://${req.url.host}${req.url.path}'] = req.headers['Authorization'];
+          if (req.url.scheme == 'https') return http.Response('', 302, headers: {'location': 'http://x.de/dav/'});
+          return http.Response('', 401);
+        });
+        await expectLater(
+            sendWithCredentials(client, 'GET', Uri.parse('https://x.de/kal.ics'), username: 'jan@x.de', password: 'geheim'),
+            throwsA(isA<CalDavException>()));
+        expect(seen['https://x.de/kal.ics'], auth); // bekannter Kalender: gleich mit Anmeldung
+        expect(seen['http://x.de/dav/'], isNull);
+      });
+
+      test('http-Adresse bekommt nie ein Passwort', () async {
+        final seen = <String?>[];
+        final client = MockClient((req) async {
+          seen.add(req.headers['Authorization']);
+          return http.Response('', 401);
+        });
+        await expectLater(
+            sendWithCredentials(client, 'GET', Uri.parse('http://x.de/kal.ics'), username: 'a', password: 'b'),
+            throwsA(isA<CalDavException>()));
+        expect(seen, [null]);
+      });
+
+      test('gleiche Domain (iCloud-Muster) bekommt das Passwort nach Rückfrage', () async {
+        final seen = <String, String?>{};
+        final client = MockClient((req) async {
+          seen[req.url.host] = req.headers['Authorization'];
+          if (req.url.host == 'caldav.icloud.com') {
+            if (req.headers['Authorization'] == null) return http.Response('', 401);
+            return http.Response('', 301, headers: {'location': 'https://p12-caldav.icloud.com/k/'});
+          }
+          return http.Response(ok207, 207);
+        });
+        final found = await CalDavClient(client, 'jan@x.de', 'geheim').discover(['https://caldav.icloud.com/']);
+        expect(found.map((c) => c.name), ['K']);
+        expect(seen['caldav.icloud.com'], auth);
+        expect(seen['p12-caldav.icloud.com'], auth);
+      });
+
+      test('Regel: nur https und gleiche Domain', () {
+        final o = Uri.parse('https://caldav.web.de/begenda/');
+        expect(credentialsAllowed(o, Uri.parse('https://caldav.web.de/x')), isTrue);
+        expect(credentialsAllowed(o, Uri.parse('https://web.de/x')), isTrue);
+        expect(credentialsAllowed(o, Uri.parse('http://caldav.web.de/x')), isFalse);
+        expect(credentialsAllowed(o, Uri.parse('https://web.de.boese.example/x')), isFalse);
+        expect(credentialsAllowed(o, Uri.parse('https://boese-web.de/x')), isFalse);
+      });
     });
 
     test('Anmeldung abgelehnt wird gemeldet', () async {

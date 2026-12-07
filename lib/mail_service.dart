@@ -865,12 +865,20 @@ class MailService {
 /// Entfernt Zeilenumbrüche/Steuerzeichen (Schutz vor Header-Injektion).
 String stripLineBreaks(String s) => s.replaceAll(RegExp(r'[\x00-\x1F\x7F]+'), ' ').trim();
 
-/// Macht einen Anhangsnamen aus einer fremden Mail ungefährlich (keine Pfade, keine Steuerzeichen).
+/// Unter Windows reservierte Gerätenamen (auch mit Endung, z. B. „NUL.txt“).
+final _reservedName = RegExp(r'^(con|prn|aux|nul|com[0-9]|lpt[0-9])(\.|$)', caseSensitive: false);
+
+/// Macht einen Anhangsnamen aus einer fremden Mail ungefährlich (keine Pfade, keine Steuerzeichen,
+/// keine Richtungszeichen, keine Punkte/Leerzeichen am Ende – Windows entfernt sie beim Speichern,
+/// aus „Rechnung.exe.“ würde sonst „Rechnung.exe“).
 String safeFileName(String name) {
-  var n = name.replaceAll(RegExp(r'[\x00-\x1F\x7F<>:"/\\|?*]'), '_').trim();
-  n = n.replaceAll(RegExp(r'^[.\s]+'), '');
+  var n = name
+      .replaceAll(RegExp(r'[\x00-\x1F\x7F<>:"/\\|?*]'), '_')
+      .replaceAll(RegExp('[\u200B-\u200F\u202A-\u202E\u2066-\u2069\uFEFF]'), '')
+      .trim();
+  n = n.replaceAll(RegExp(r'^[.\s]+'), '').replaceAll(RegExp(r'[.\s]+$'), '');
   if (n.isEmpty) n = 'anhang';
+  if (_reservedName.hasMatch(n)) n = '_$n';
   if (n.length > 120) n = n.substring(n.length - 120);
   return n;
 }
-

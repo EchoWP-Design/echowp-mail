@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'package:http/http.dart' as http;
 import 'package:xml/xml.dart';
 
+import '../security_check.dart' show baseDomain;
 import 'ical.dart';
 
 /// Gefundener Kalender auf einem CalDAV-Server.
@@ -84,6 +85,73 @@ bool isGoogleMail(String email, String imapHost) =>
     RegExp(r'@(gmail|googlemail)\.com$', caseSensitive: false).hasMatch(email.trim()) ||
     imapHost.toLowerCase().contains('gmail');
 
+/// Darf das Passwort an [target] gehen, wenn die Anfrage bei [origin] begonnen hat?
+/// Nur über HTTPS und nur an denselben Server bzw. dieselbe Domain (z. B. caldav.icloud.com →
+/// p12-caldav.icloud.com). Eine Weiterleitung zu einem fremden Server oder auf unverschlüsseltes
+/// http bekommt die Zugangsdaten nie.
+bool credentialsAllowed(Uri origin, Uri target) {
+  if (target.scheme.toLowerCase() != 'https') return false;
+  final a = origin.host.toLowerCase(), b = target.host.toLowerCase();
+  if (a.isEmpty || b.isEmpty) return false;
+  return a == b || baseDomain(a) == baseDomain(b);
+}
+
+/// HTTP-Anfrage mit Basic-Anmeldung und eigener Weiterleitungsbehandlung (auch für PROPFIND/REPORT).
+///
+/// [askFirst]: Zugangsdaten erst schicken, wenn der Server mit 401 danach fragt (für geratene
+/// Adressen bei der Kalendersuche). Sonst gleich mit der ersten Anfrage (bekannte Kalender).
+/// In beiden Fällen nur, solange [credentialsAllowed] gilt. Liefert Antwort und endgültige Adresse.
+Future<(http.Response, Uri)> sendWithCredentials(
+  http.Client client,
+  String method,
+  Uri uri, {
+  required String username,
+  required String password,
+  String? body,
+  Map<String, String> headers = const {},
+  bool askFirst = false,
+  Duration timeout = const Duration(seconds: 30),
+}) async {
+  final origin = uri;
+  final hasCredentials = username.isNotEmpty || password.isNotEmpty;
+  var u = uri;
+  var withAuth = !askFirst;
+  var retriedWithAuth = false;
+  for (var i = 0; i < 8; i++) {
+    final sendAuth = hasCredentials && withAuth && credentialsAllowed(origin, u);
+    final req = http.Request(method, u)
+      ..followRedirects = false
+      ..headers['User-Agent'] = 'EchoWP-Mail'
+      ..headers.addAll(headers);
+    if (sendAuth) req.headers['Authorization'] = 'Basic ${base64Encode(utf8.encode('$username:$password'))}';
+    if (body != null) {
+      req.headers['Content-Type'] ??= 'application/xml; charset=utf-8';
+      req.bodyBytes = utf8.encode(body);
+    }
+    final res = await http.Response.fromStream(await client.send(req).timeout(timeout));
+    if (res.statusCode == 401 && hasCredentials && !sendAuth && !retriedWithAuth && credentialsAllowed(origin, u)) {
+      // Server fragt nach der Anmeldung → jetzt (und für die weiteren Schritte) mitschicken
+      withAuth = true;
+      retriedWithAuth = true;
+      continue;
+    }
+    if (res.statusCode == 401 && hasCredentials && !credentialsAllowed(origin, u)) {
+      throw CalDavException(
+          u.scheme.toLowerCase() != 'https'
+              ? 'Anmeldung nur über eine verschlüsselte Verbindung (https) möglich – Adresse prüfen.'
+              : 'Der Server hat auf ${u.host} weitergeleitet – dorthin wird das Passwort aus Sicherheitsgründen nicht geschickt.',
+          status: 401);
+    }
+    if (const {301, 302, 303, 307, 308}.contains(res.statusCode) && res.headers['location'] != null) {
+      u = u.resolve(res.headers['location']!);
+      if (res.statusCode == 303) method = 'GET';
+      continue;
+    }
+    return (res, u);
+  }
+  throw const CalDavException('Zu viele Weiterleitungen');
+}
+
 /// Schlanker CalDAV-Client (RFC 4791) mit Basic-Anmeldung.
 class CalDavClient {
   final http.Client client;
@@ -91,34 +159,10 @@ class CalDavClient {
   final String password;
   CalDavClient(this.client, this.username, this.password);
 
-  Map<String, String> get _auth => {
-        'Authorization': 'Basic ${base64Encode(utf8.encode('$username:$password'))}',
-        'User-Agent': 'EchoWP-Mail',
-      };
-
-  /// Anfrage mit eigener Weiterleitungsbehandlung (auch für PROPFIND/REPORT).
   Future<(http.Response, Uri)> _send(String method, Uri uri,
-      {String? body, Map<String, String> headers = const {}}) async {
-    var u = uri;
-    for (var i = 0; i < 6; i++) {
-      final req = http.Request(method, u)
-        ..followRedirects = false
-        ..headers.addAll(_auth)
-        ..headers.addAll(headers);
-      if (body != null) {
-        req.headers['Content-Type'] ??= 'application/xml; charset=utf-8';
-        req.bodyBytes = utf8.encode(body);
-      }
-      final res = await http.Response.fromStream(await client.send(req).timeout(const Duration(seconds: 30)));
-      if (const {301, 302, 303, 307, 308}.contains(res.statusCode) && res.headers['location'] != null) {
-        u = u.resolve(res.headers['location']!);
-        if (res.statusCode == 303) method = 'GET';
-        continue;
-      }
-      return (res, u);
-    }
-    throw const CalDavException('Zu viele Weiterleitungen');
-  }
+          {String? body, Map<String, String> headers = const {}, bool askFirst = false}) =>
+      sendWithCredentials(client, method, uri,
+          username: username, password: password, body: body, headers: headers, askFirst: askFirst);
 
   static const _propsDiscovery = '''<?xml version="1.0" encoding="utf-8"?>
 <d:propfind xmlns:d="DAV:" xmlns:c="urn:ietf:params:xml:ns:caldav" xmlns:a="http://apple.com/ns/ical/">
@@ -133,8 +177,8 @@ class CalDavClient {
   </d:prop>
 </d:propfind>''';
 
-  Future<List<_DavResponse>> _propfind(Uri uri, int depth, {String body = _propsDiscovery}) async {
-    final (res, finalUri) = await _send('PROPFIND', uri, body: body, headers: {'Depth': '$depth'});
+  Future<List<_DavResponse>> _propfind(Uri uri, int depth, {String body = _propsDiscovery, bool askFirst = false}) async {
+    final (res, finalUri) = await _send('PROPFIND', uri, body: body, headers: {'Depth': '$depth'}, askFirst: askFirst);
     if (res.statusCode == 401 || res.statusCode == 403) {
       throw CalDavException('Anmeldung abgelehnt (${res.statusCode}) – Benutzername/Passwort bzw. App-Passwort prüfen.',
           status: res.statusCode);
@@ -168,16 +212,17 @@ class CalDavClient {
   }
 
   Future<List<CalDavCalendar>> _discoverAt(Uri uri) async {
-    final first = await _propfind(uri, 0);
+    // Geratene Adressen: Passwort erst, wenn der Server danach fragt
+    final first = await _propfind(uri, 0, askFirst: true);
     final me = first.isEmpty ? null : first.first;
     if (me != null && me.isCalendar) return [me.toCalendar()];
     // Kalender-Startordner direkt angegeben?
     var home = me?.homeSet;
     if (home == null && me?.principal != null) {
-      final p = await _propfind(me!.principal!, 0);
+      final p = await _propfind(me!.principal!, 0, askFirst: true);
       if (p.isNotEmpty) home = p.first.homeSet;
     }
-    final list = await _propfind(home ?? uri, 1);
+    final list = await _propfind(home ?? uri, 1, askFirst: true);
     return [for (final r in list) if (r.isCalendar) r.toCalendar()];
   }
 

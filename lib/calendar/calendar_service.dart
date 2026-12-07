@@ -206,12 +206,10 @@ class CalendarService extends ChangeNotifier {
   Future<String> _download(String url, [CalendarSource? s]) async {
     final c = httpClient();
     try {
-      final headers = <String, String>{'User-Agent': 'EchoWP-Mail'};
-      if (s != null) {
-        final (u, p) = credentials(s);
-        if (u.isNotEmpty) headers['Authorization'] = 'Basic ${base64Encode(utf8.encode('$u:$p'))}';
-      }
-      final res = await c.get(Uri.parse(normalizeIcsUrl(url)), headers: headers).timeout(const Duration(seconds: 30));
+      final (u, p) = s == null ? ('', '') : credentials(s);
+      // Zugangsdaten nur über https und nicht an fremde Server nach einer Weiterleitung
+      final (res, _) = await sendWithCredentials(c, 'GET', Uri.parse(normalizeIcsUrl(url)),
+          username: u, password: p, askFirst: u.isEmpty);
       if (res.statusCode != 200) throw CalDavException('Abo nicht erreichbar (${res.statusCode})', status: res.statusCode);
       final text = utf8.decode(res.bodyBytes, allowMalformed: true);
       if (!text.contains('BEGIN:VCALENDAR')) throw const CalDavException('Unter dieser Adresse liegt kein Kalender (ICS).');
@@ -220,6 +218,7 @@ class CalendarService extends ChangeNotifier {
       c.close();
     }
   }
+
 
   // ---------------------------------------------------------------- Abgleich
 
