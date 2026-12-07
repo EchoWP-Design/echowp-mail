@@ -9,8 +9,10 @@ import 'package:provider/provider.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../app_state.dart';
+import '../attachment_open.dart';
 import '../calendar/calendar_models.dart';
 import '../calendar/invites.dart';
+import '../external_open.dart';
 import '../html_prepare.dart';
 import '../mail_service.dart';
 import '../models.dart';
@@ -367,6 +369,43 @@ class _MessageViewState extends State<MessageView> {
     );
   }
 
+  /// Anhang mit dem System-Programm öffnen (PDF-Betrachter, Bildbetrachter, Office …).
+  /// Mail-Dateien (.eml/.msg) zeigt die App selbst; gefährliche Dateitypen nur speichern.
+  Future<void> _openAttachment(MailDetail d, AttachmentInfo a) async {
+    final s = context.read<AppState>();
+    final bytes = d.attachmentBytes(a);
+    if (bytes == null) {
+      s.toast('Anhang konnte nicht gelesen werden.');
+      return;
+    }
+    if (fileKind(a.name, bytes) == FileKind.mail) {
+      await ExternalOpen.handle(s, OpenRequest(files: [(a.name, bytes)]));
+      return;
+    }
+    if (!attachmentOpenable(a.name)) {
+      final save = await showDialog<bool>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          title: const Text('Anhang nicht direkt öffnen'),
+          content: Text('„${a.name}“ kann Programmcode enthalten und wird deshalb nicht direkt geöffnet. '
+              'Speichern und erst öffnen, wenn du dem Absender sicher vertraust.'),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Abbrechen')),
+            FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Speichern')),
+          ],
+        ),
+      );
+      if (save == true && mounted) await _saveAttachment(d, a);
+      return;
+    }
+    try {
+      final ok = await s.whileAway(() => AttachmentOpener.open(a.name, bytes));
+      if (!ok) s.toast('Kein Programm zum Öffnen von „${a.name}“ gefunden – über den Pfeil speichern.');
+    } catch (e) {
+      s.toast('Öffnen fehlgeschlagen: ${AppState.errText(e)}');
+    }
+  }
+
   Future<void> _saveAttachment(MailDetail d, AttachmentInfo a) async {
     final s = context.read<AppState>();
     final bytes = d.attachmentBytes(a);
@@ -600,10 +639,16 @@ class _MessageViewState extends State<MessageView> {
             const SizedBox(height: 12),
             Wrap(spacing: 8, runSpacing: 4, children: [
               for (final a in d.attachments)
-                ActionChip(
+                // Antippen öffnet mit dem passenden Programm, der Pfeil rechts speichert
+                InputChip(
+                  key: ValueKey('attachment-${a.name}'),
                   avatar: const Icon(Icons.attach_file, size: 18),
                   label: Text('${a.name}${a.sizeText.isEmpty ? '' : '  (${a.sizeText})'}'),
-                  onPressed: () => _saveAttachment(d, a),
+                  tooltip: 'Öffnen',
+                  onPressed: () => _openAttachment(d, a),
+                  deleteIcon: Icon(Icons.download, key: ValueKey('attachment-save-${a.name}'), size: 18),
+                  deleteButtonTooltipMessage: 'Speichern',
+                  onDeleted: () => _saveAttachment(d, a),
                 ),
               // Angehängter öffentlicher OpenPGP-Schlüssel → ins Adressbuch übernehmen
               for (final a in d.attachments.where((a) => a.name.toLowerCase().endsWith('.asc')))

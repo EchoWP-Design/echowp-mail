@@ -419,3 +419,13 @@ class SecurityCheck {
     ].join('\n');
   }
 }
+
+/// Darf ein Anhang direkt mit dem System-Programm geöffnet werden? Ausführbare Dateien,
+/// Datenträgerabbilder, Makro-Dokumente und Webseiten nicht – die lassen sich nur speichern.
+bool attachmentOpenable(String name) {
+  final n = name.toLowerCase().trim();
+  final dot = n.lastIndexOf('.');
+  if (dot < 0) return true;
+  final ext = n.substring(dot + 1);
+  return !(_dangerousExt.contains(ext) || _diskImageExt.contains(ext) || _macroExt.contains(ext) || _htmlExt.contains(ext));
+}

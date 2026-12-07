@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 import 'dart:math';
 import 'dart:typed_data';
@@ -49,6 +50,11 @@ class AppState extends ChangeNotifier {
   final Map<String, List<FolderInfo>> folders = {};
   final Map<String, Future<void>> _folderLoads = {};
 
+  /// Ordnerliste ließ sich zuletzt nicht laden: Konto → Fehlertext (für die Anzeige mit „Erneut versuchen“).
+  final Map<String, String> folderErrors = {};
+  final Map<String, Timer> _folderRetry = {};
+  final Map<String, int> _folderFails = {};
+
   /// null = gemeinsamer Posteingang aller Konten
   String? viewAccountId;
   String viewPath = 'INBOX';
@@ -56,6 +62,8 @@ class AppState extends ChangeNotifier {
 
   List<MailItem> items = [];
   bool loading = false;
+  /// Server antwortet langsam: Ladeanzeige ist beendet, das Ergebnis kommt aber noch.
+  bool stillLoading = false;
   bool loadingMore = false;
   bool hasMore = false;
   String? error;
@@ -239,6 +247,7 @@ class AppState extends ChangeNotifier {
     for (final a in accounts) {
       mail.register(a);
     }
+    await _loadCachedFolders();
     if (accounts.isEmpty) syncPull();
     if (accounts.isNotEmpty) {
       for (final a in accounts) {
@@ -322,15 +331,39 @@ class AppState extends ChangeNotifier {
       ? (searchQuery == null ? 'Ungelesen + Stern · Ordner mit Push/Automatik' : null)
       : account(viewAccountId)?.email;
 
-  Future<void> loadFolders(String accountId) {
+  /// Ordnerliste vom Server holen. Scheitert das (Netz weg, Server hängt), bleibt die zuletzt
+  /// bekannte Liste stehen und die App versucht es selbst erneut (nach 5 s, 15 s, 30 s, dann minütlich)
+  /// – früher blieb „Ordner werden geladen …“ dann bis zum Neustart stehen.
+  Future<void> loadFolders(String accountId, {bool manual = false}) {
     final running = _folderLoads[accountId];
     if (running != null) return running;
+    _folderRetry.remove(accountId)?.cancel();
+    if (manual) {
+      try {
+        mail.conn(accountId).retryNow();
+      } catch (_) {}
+    }
     final f = () async {
       try {
-        _setFolders(accountId, await mail.conn(accountId).listFolders());
+        final list = await mail.conn(accountId).listFolders();
+        if (account(accountId) == null) return;
+        _setFolders(accountId, list);
+        folderErrors.remove(accountId);
+        _folderFails.remove(accountId);
+        unawaited(_saveCachedFolders(accountId, list));
         _scheduleCounts(accountId, delay: Duration.zero);
       } catch (e) {
-        toast('Ordner konnten nicht geladen werden: ${errText(e)}');
+        if (account(accountId) == null) return;
+        final fails = (_folderFails[accountId] ?? 0) + 1;
+        _folderFails[accountId] = fails;
+        // Meldung nur beim ersten Fehlschlag (bzw. wenn Jan selbst neu lädt), nicht bei jedem Wiederholen
+        if (fails == 1 || manual) toast('Ordner konnten nicht geladen werden: ${errText(e)}');
+        folderErrors[accountId] = errText(e);
+        _folderRetry[accountId]?.cancel();
+        _folderRetry[accountId] = Timer(folderRetryDelay(fails), () {
+          _folderRetry.remove(accountId);
+          loadFolders(accountId);
+        });
       } finally {
         _folderLoads.remove(accountId);
         notifyListeners();
@@ -338,6 +371,51 @@ class AppState extends ChangeNotifier {
     }();
     _folderLoads[accountId] = f;
     return f;
+  }
+
+  /// Wartezeit bis zum nächsten automatischen Versuch, die Ordner zu laden.
+  static Duration folderRetryDelay(int fails) => switch (fails) {
+        1 => const Duration(seconds: 5),
+        2 => const Duration(seconds: 15),
+        3 => const Duration(seconds: 30),
+        _ => const Duration(seconds: 60),
+      };
+
+  static String _folderCacheKey(String accountId) => 'folders_$accountId';
+
+  /// Zuletzt bekannte Ordnerlisten anzeigen, bis der Server antwortet (auch offline).
+  Future<void> _loadCachedFolders() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      for (final a in accounts) {
+        if (folders[a.id] != null) continue;
+        final raw = prefs.getString(_folderCacheKey(a.id));
+        if (raw == null) continue;
+        final list = [
+          for (final j in jsonDecode(raw) as List) FolderInfo.fromJson(Map<String, dynamic>.from(j as Map)),
+        ];
+        if (list.isNotEmpty) _setFolders(a.id, list);
+      }
+    } catch (_) {}
+  }
+
+  Future<void> _saveCachedFolders(String accountId, List<FolderInfo> list) async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setString(_folderCacheKey(accountId), jsonEncode([for (final f in list) f.toJson()]));
+    } catch (_) {}
+  }
+
+  /// Jan zieht die Liste nach unten bzw. tippt „Erneut versuchen“: Wartezeiten aufheben,
+  /// fehlende Ordnerlisten neu laden und die Ansicht abrufen.
+  Future<void> userRefresh() async {
+    for (final a in accounts) {
+      try {
+        mail.conn(a.id).retryNow();
+      } catch (_) {}
+      if (folders[a.id] == null || folderErrors.containsKey(a.id)) unawaited(loadFolders(a.id, manual: true));
+    }
+    await refresh();
   }
 
   Future<FolderInfo?> ensureRoleFolder(String accountId, String role) async {
@@ -377,6 +455,7 @@ class AppState extends ChangeNotifier {
     if (searchQuery != null) return search(searchQuery!);
     final gen = ++_refreshGen;
     loading = true;
+    stillLoading = false;
     error = null;
     notifyListeners();
     final targets = _targets();
@@ -406,14 +485,21 @@ class AppState extends ChangeNotifier {
     if (gen != _refreshGen) return; // inzwischen neuer Abruf/andere Ansicht
     _applyRefresh(targets, results, lowest, errors);
     loading = false;
+    stillLoading = late;
     notifyListeners();
     if (late) {
       // Server antwortet langsam: Ergebnis nachtragen, ohne die Ladeanzeige weiterlaufen zu lassen
       unawaited(job.then((_) {
         if (gen != _refreshGen) return;
         _applyRefresh(targets, results, lowest, errors);
+        stillLoading = false;
         notifyListeners();
-      }).catchError((_) {}));
+      }).catchError((_) {
+        if (gen == _refreshGen && stillLoading) {
+          stillLoading = false;
+          notifyListeners();
+        }
+      }));
     }
   }
 
@@ -470,6 +556,13 @@ class AppState extends ChangeNotifier {
     viewPath = path;
     // Ordner angesehen → seine Mails gelten nicht mehr als „neu“
     if (accountId != null) clearNew(accountId, path);
+    // Gezielt geöffnet (z. B. Spam/Unerwünscht, die nur beim Öffnen synchronisiert werden):
+    // sofort beim Server nachfragen, auch wenn er eben kurz nicht erreichbar war
+    if (accountId != null) {
+      try {
+        mail.conn(accountId).retryNow();
+      } catch (_) {}
+    }
     searchQuery = null;
     cursor = null;
     selection.clear();
@@ -847,7 +940,32 @@ class AppState extends ChangeNotifier {
   /// Zähler bei „Aktuell“: ungelesene Mails aller Ordner mit Push/Automatik.
   int get totalInboxUnread => unifiedFolders.fold(0, (sum, f) => sum + unreadFor(f.$1, f.$2));
 
-  Future<void> loadUnread(String accountId) async {
+  /// Läuft je Konto höchstens einmal gleichzeitig; Anfragen währenddessen werden zu einem
+  /// weiteren Durchlauf danach zusammengefasst (sonst stauen sich Zähler-Abfragen vor dem Server).
+  final Map<String, Future<void>> _unreadRuns = {};
+  final Set<String> _unreadAgain = {};
+
+  Future<void> loadUnread(String accountId) {
+    final running = _unreadRuns[accountId];
+    if (running != null) {
+      _unreadAgain.add(accountId);
+      return running;
+    }
+    final f = () async {
+      try {
+        do {
+          _unreadAgain.remove(accountId);
+          await _loadUnreadOnce(accountId);
+        } while (_unreadAgain.contains(accountId) && account(accountId) != null);
+      } finally {
+        _unreadRuns.remove(accountId);
+      }
+    }();
+    _unreadRuns[accountId] = f;
+    return f;
+  }
+
+  Future<void> _loadUnreadOnce(String accountId) async {
     if (account(accountId) == null) return;
     if (folders[accountId] == null) await loadFolders(accountId);
     final acc = account(accountId)!;
@@ -887,7 +1005,7 @@ class AppState extends ChangeNotifier {
         try {
           keep = await mail.conn(accountId).unseenAmong(path, e.value);
         } catch (_) {
-          continue; // Server nicht erreichbar → Stand behalten
+          break; // Server nicht erreichbar → Stand behalten (und nicht jeden Ordner einzeln versuchen)
         }
       }
       changed |= pruneNew(accountId, path, keep, checked: e.value);
@@ -1549,6 +1667,10 @@ class AppState extends ChangeNotifier {
     _polling = true;
     try {
       for (final a in List<EchoAccount>.of(accounts)) {
+        // Ordnerliste fehlt noch oder scheiterte → beim Wiederkommen in die App gleich neu versuchen
+        if (folders[a.id] == null || folderErrors.containsKey(a.id)) unawaited(loadFolders(a.id));
+      }
+      for (final a in List<EchoAccount>.of(accounts)) {
         for (final path in MailCheck.polledFolders(a)) {
           try {
             final news = await MailCheck.checkFolder(mail.conn(a.id), a, path, settings);
@@ -1642,6 +1764,8 @@ class AppState extends ChangeNotifier {
     await _storage.saveAccounts(accounts);
     mail.register(a);
     folders.remove(a.id);
+    folderErrors.remove(a.id);
+    _folderFails.remove(a.id);
     loadFolders(a.id);
     _startPolling();
     refresh();
@@ -1653,11 +1777,15 @@ class AppState extends ChangeNotifier {
     await _storage.saveAccounts(accounts);
     mail.remove(id);
     folders.remove(id);
+    folderErrors.remove(id);
+    _folderFails.remove(id);
+    _folderRetry.remove(id)?.cancel();
     unread.remove(id);
     newMail.remove(id);
     await NewMailStore.clearAccount(id);
     final prefs = await SharedPreferences.getInstance();
     await prefs.remove(MailCheck.uidKey(id));
+    await prefs.remove(_folderCacheKey(id));
     if (viewAccountId == id) {
       viewAccountId = null;
       viewPath = 'INBOX';
@@ -1897,6 +2025,8 @@ class AppState extends ChangeNotifier {
   }
 
   static String errText(Object e) {
+    if (e is ConnectFailed) return errText(e.cause);
+    if (e is ServerUnreachable) return 'Server gerade nicht erreichbar – die App versucht es gleich erneut.';
     final s = e.toString();
     final l = s.toLowerCase();
     if (l.contains('authenticationfailed') ||

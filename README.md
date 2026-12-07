@@ -4,7 +4,7 @@
 
 Eigener E-Mail-Client für **Android** und **Windows 11**, bedient wie Aqua Mail, mit KI-Funktionen über die Claude API und dem EchoWP-Design in Schwarz-Gelb.
 
-**Aktuelle Version: 6.5.3** – Download unter [Releases](https://github.com/EchoWP-Design/echowp-mail/releases/latest)
+**Aktuelle Version: 6.6.0** – Download unter [Releases](https://github.com/EchoWP-Design/echowp-mail/releases/latest)
 
 ## Download
 
@@ -32,7 +32,7 @@ Updates werden einfach über die vorhandene App installiert (gleiche Signatur, s
 ### Lesen und Bearbeiten
 - Frei einstellbare Wischgesten: Löschen, Archivieren, Gelesen, **Stern**, Verschieben, KI-Ordnervorschlag – mit „Rückgängig“
 - **Stern-Markierung** (wie Gmail-Stern): Stern-Mails bleiben auch gelesen in „Aktuell“
-- Mehrfachauswahl, Serversuche (Betreff, Absender, Text), Lesen als HTML oder Text, Anhänge speichern
+- Mehrfachauswahl, Serversuche (Betreff, Absender, Text), Lesen als HTML oder Text, **Anhänge per Antippen öffnen** (PDF-Betrachter, Bilder, Office …) oder speichern
 - Antworten / Allen antworten / Weiterleiten, Anhänge senden, Signatur je Konto
 - Windows: **Anhänge per Drag & Drop** – Datei ins Schreiben-Fenster ziehen; auf das Hauptfenster gezogen öffnet sich eine neue Mail
 - Breite Bildschirme: zwei- bzw. dreispaltige Ansicht mit verschiebbarem Trenner
@@ -106,6 +106,7 @@ Konten, Einstellungen, Adressbuch, Gedächtnis und Kalender liegen AES-256-versc
 
 | Version | Neu |
 |---|---|
+| **6.6.0** | Anhänge (PDF, Bilder, Office …) öffnen sich per Antippen im passenden Programm (Android-App bzw. Windows-Standardprogramm), der Pfeil daneben speichert; ausführbare Dateien, Makro-Dokumente und Webseiten werden aus Sicherheitsgründen nur gespeichert. Fix: „Ordner konnten nicht geladen werden“ blieb hängen – die App versucht es jetzt selbst erneut (mit Knopf „Erneut versuchen“), zeigt bis dahin die zuletzt bekannten Ordner und lässt bei nicht erreichbarem Server keine Aufträge mehr auflaufen. Spam/Unerwünscht wird beim Öffnen sofort frisch abgerufen und gezählt (im Hintergrund weiter nicht) |
 | **6.5.3** | Fix Windows: Konto ließ sich auf einem frisch eingerichteten PC nicht einbinden („CERTIFICATE_VERIFY_FAILED: unable to get local issuer certificate“). Windows lädt manche Stammzertifikate erst bei Bedarf nach – die App lässt das Zertifikat jetzt von Windows prüfen (lädt es dabei nach) und verbindet sich erneut; die Prüfung wird nie abgeschaltet. Verständlichere Fehlermeldung bei Zertifikatsproblemen (z. B. Virenscanner) |
 | 6.5.2 | Kein Hänger mehr bei aufwendigen HTML-Mails (z. B. Bestellbestätigungen): tief verschachtelte Layout-Tabellen werden vereinfacht, große Mails im Hintergrund aufbereitet. Gelöschte Mails tauchen nicht mehr durch einen Abruf kurz wieder auf und werden beim Verlassen der App sofort gelöscht. Hängende Serververbindungen nach Standby werden schnell erkannt statt bis zu 60 s zu blockieren |
 | 6.5.1 | Windows: „Als Standard-Mail-Programm festlegen“ reagiert jetzt auf „Weiter“ (Anmeldung direkt ohne Hilfsprogramm). Kalender von WEB.DE/GMX: Wird das Postfach-Passwort abgelehnt, fragt EchoWP-Mail nach einem App-Passwort und zeigt die Anleitung dazu |

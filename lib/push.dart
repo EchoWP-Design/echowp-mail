@@ -73,9 +73,10 @@ class PushWatcher {
   }
 
   Future<void> _session() async {
-    final c = await openImap(account);
+    // Zeitgrenzen: hängt der Aufbau (Funkloch, Standby), startet die Schleife neu statt ewig zu warten
+    final c = await openImap(account).timeout(const Duration(seconds: 40));
     _client = c;
-    await selectFolder(c, path);
+    await selectFolder(c, path).timeout(const Duration(seconds: 30));
     final lost = Completer<void>();
     _sub = c.eventBus.on<em.ImapEvent>().listen((e) {
       if (e is em.ImapMessagesExistEvent && e.newMessagesExists > e.oldMessagesExists) {
@@ -87,7 +88,7 @@ class PushWatcher {
     });
     // Beim (Wieder-)Verbinden einmal prüfen – evtl. kam während der Pause etwas an.
     unawaited(onChange(account, path));
-    await c.idleStart();
+    await c.idleStart().timeout(const Duration(seconds: 30));
     while (!_stopped && !lost.isCompleted) {
       _wake = Completer<void>();
       // IDLE alle 20 Minuten erneuern (Server trennen nach spätestens 29 Minuten).
@@ -96,7 +97,7 @@ class PushWatcher {
       if (lost.isCompleted) throw const SocketException('Verbindung verloren');
       await c.idleDone().timeout(const Duration(seconds: 30));
       await c.noop().timeout(const Duration(seconds: 30));
-      await c.idleStart();
+      await c.idleStart().timeout(const Duration(seconds: 30));
     }
     if (lost.isCompleted) throw const SocketException('Verbindung verloren');
   }
