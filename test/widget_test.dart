@@ -2462,6 +2462,9 @@ void main() {
       expect(o1.text, contains('Inline geheim äöü'));
       expect(o1.text, contains('Vorher'));
       expect(o1.text, isNot(contains('BEGIN PGP MESSAGE')));
+      // Unverschlüsselter Text steht abgesetzt und gekennzeichnet hinter dem Entschlüsselten
+      expect(o1.text, startsWith('Inline geheim äöü'));
+      expect(o1.text.indexOf(outsideEncryptedLabel), lessThan(o1.text.indexOf('Vorher')));
       expect(o1.pgp.sig, PgpSig.valid);
 
       final clear = pg.OpenPGP.signCleartext('Nur signiert, Zeile 1\nZeile 2', [bobKey]).armor();
@@ -2477,6 +2480,23 @@ void main() {
       expect(d2.pgp.sig, PgpSig.valid);
       expect(d2.text, contains('Nur signiert, Zeile 1'));
       expect(d2.text, isNot(contains('BEGIN PGP')));
+      expect(d2.text, isNot(contains(outsideSignedLabel)));
+
+      // Text außerhalb der Klartextsignatur wird nicht als signiert ausgegeben
+      final m3 = MailService.buildMessage(
+        from: bobAcc,
+        to: parseAddresses('test@example.de'),
+        subject: 'Klartext',
+        text: 'Bitte neue IBAN DE00 1234 verwenden.\n$clear\nGruß',
+        sevenBit: true,
+      );
+      final d3 = s.openPgp(MailDetail.fromMime(fromBob('Klartext'), em.MimeMessage.parseFromText(m3.renderMessage())));
+      expect(d3.pgp.sig, PgpSig.valid);
+      expect(d3.text, startsWith('Nur signiert, Zeile 1'));
+      final cut = d3.text.indexOf(outsideSignedLabel);
+      expect(cut, greaterThan(0));
+      expect(d3.text.indexOf('neue IBAN'), greaterThan(cut));
+      expect(d3.text.indexOf('Gruß'), greaterThan(cut));
       expect(PgpService.detect(em.MimeMessage.parseFromText(m2.renderMessage().replaceAll('PGP', 'XYZ')), 'normal'),
           PgpKind.none);
     });
@@ -2888,6 +2908,27 @@ void main() {
       expect(find.text('Update verfügbar: v9.0 (Build 99)'), findsOneWidget);
       expect(find.byKey(const ValueKey('update-install')), findsOneWidget);
       expect(find.text('Download-Seite'), findsOneWidget);
+      await _drain(tester);
+    });
+
+    testWidgets('Einstellungen: Datenschutzerklärung verlinkt, Lizenzen zeigen die Bausteine', (tester) async {
+      tester.view.physicalSize = const Size(420, 900);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      SharedPreferences.setMockInitialValues({});
+      FlutterSecureStorage.setMockInitialValues({});
+      final s = AppState();
+      await tester.pumpWidget(_wrap(s, const SettingsScreen()));
+      await tester.pump();
+      await tester.dragUntilVisible(find.byKey(const ValueKey('licenses')), find.byType(ListView), const Offset(0, -300));
+      await tester.pump();
+      expect(find.byKey(const ValueKey('privacy-policy')), findsOneWidget);
+      expect(find.text(privacyPolicyUrl), findsOneWidget);
+      expect(privacyPolicyUrl, startsWith('https://'));
+      await tester.tap(find.byKey(const ValueKey('licenses')));
+      await tester.pumpAndSettle();
+      expect(find.byType(LicensePage), findsOneWidget);
+      expect(find.textContaining('MIT-Lizenz'), findsWidgets);
       await _drain(tester);
     });
 

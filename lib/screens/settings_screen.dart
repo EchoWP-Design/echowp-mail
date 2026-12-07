@@ -19,6 +19,9 @@ import 'drive_sync_screen.dart';
 import 'pgp_screen.dart';
 import 'tag_rules_screen.dart';
 
+/// Datenschutzerklärung (Projektseite auf GitHub Pages).
+const privacyPolicyUrl = 'https://echowp-design.github.io/datenschutz.html';
+
 class SettingsScreen extends StatelessWidget {
   const SettingsScreen({super.key});
 
@@ -339,6 +342,27 @@ class SettingsScreen extends StatelessWidget {
           leading: const Icon(Icons.info_outline),
           title: Text('EchoWP-Mail ${shortVersion(appVersion)}${appBuild > 0 ? ' (Build $appBuild)' : ''}'),
           subtitle: const Text('Eigener Mail-Client für Android und Windows'),
+        ),
+        ListTile(
+          key: const ValueKey('privacy-policy'),
+          leading: const Icon(Icons.privacy_tip_outlined),
+          title: const Text('Datenschutzerklärung'),
+          subtitle: const Text(privacyPolicyUrl),
+          trailing: const Icon(Icons.open_in_new, size: 18),
+          onTap: () => s.whileAway(() => launchUrl(Uri.parse(privacyPolicyUrl), mode: LaunchMode.externalApplication)),
+        ),
+        ListTile(
+          key: const ValueKey('licenses'),
+          leading: const Icon(Icons.description_outlined),
+          title: const Text('Lizenzen'),
+          subtitle: const Text('Verwendete Open-Source-Bausteine und ihre Lizenztexte'),
+          trailing: const Icon(Icons.chevron_right),
+          onTap: () => showLicensePage(
+            context: context,
+            applicationName: 'EchoWP-Mail',
+            applicationVersion: shortVersion(appVersion),
+            applicationLegalese: '© 2026 EchoWP-Design – MIT-Lizenz',
+          ),
         ),
         const SizedBox(height: 32),
       ]),

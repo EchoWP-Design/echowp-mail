@@ -70,6 +70,24 @@ class PgpStatus {
       PgpStatus(kind, decrypted: decrypted ?? this.decrypted, sig: sig ?? this.sig, signer: signer ?? this.signer, error: error);
 }
 
+/// Kennzeichnung für Text außerhalb eines Inline-PGP-Blocks.
+const outsideSignedLabel = 'Nicht von der Signatur erfasst – kann nachträglich eingefügt sein';
+const outsideEncryptedLabel = 'Nicht verschlüsselt – stand außerhalb des verschlüsselten Bereichs';
+
+/// Inline-PGP: geprüfter bzw. entschlüsselter Inhalt [inner] zuerst; Text, der in der Mail vor oder nach
+/// dem Block [block] stand, folgt abgesetzt unter [label]. So lässt sich nicht unbemerkt ungeprüfter Text
+/// neben „Signatur gültig“ schmuggeln.
+String inlineWithOutside(String text, String block, String inner, String label) {
+  final clean = inner.replaceAll('\r\n', '\n').trim();
+  final at = text.indexOf(block);
+  if (at < 0) return clean;
+  final outside = [text.substring(0, at).trim(), text.substring(at + block.length).trim()]
+      .where((p) => p.isNotEmpty)
+      .join('\n\n');
+  if (outside.isEmpty) return clean;
+  return '$clean\n\n――――― $label ―――――\n$outside';
+}
+
 /// Entschlüsselter bzw. geprüfter Inhalt.
 class PgpOpened {
   /// Innere MIME-Nachricht (PGP/MIME), sonst null.
@@ -340,8 +358,9 @@ class PgpService {
       return PgpOpened(mime: em.MimeMessage.parseFromText(plain.replaceAll('\r\n', '\n').replaceAll('\n', '\r\n')),
           sig: sig, signer: signer);
     }
-    // Inline: verschlüsselten Block im Text ersetzen
-    return PgpOpened(text: text.replaceFirst(armored, plain.replaceAll('\r\n', '\n').trim()), sig: sig, signer: signer);
+    // Inline: nur der verschlüsselte Block zählt, übriger Text wird abgesetzt und gekennzeichnet
+    return PgpOpened(
+        text: inlineWithOutside(text, armored, plain, outsideEncryptedLabel), sig: sig, signer: signer);
   }
 
   /// Prüft eine signierte Mail: multipart/signed (Signatur über die Bytes des ersten Teils)
@@ -393,7 +412,8 @@ class PgpService {
       final msg = pg.OpenPGP.readSignedMessage(armored) as pg.SignedMessage;
       final (sig, signer) =
           _verdict(true, keys, (k) => msg.verify(k).map((v) => (v.isVerified, v.userIDs.firstOrNull)));
-      return PgpOpened(text: text.replaceFirst(block, msg.text.replaceAll('\r\n', '\n').trim()), sig: sig, signer: signer);
+      // Nur der signierte Block steht unter „Signatur gültig“; übriger Text wird abgesetzt und gekennzeichnet
+      return PgpOpened(text: inlineWithOutside(text, block, msg.text, outsideSignedLabel), sig: sig, signer: signer);
     } catch (_) {
       return const PgpOpened(sig: PgpSig.invalid);
     }
