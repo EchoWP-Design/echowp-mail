@@ -252,6 +252,29 @@ void main() {
       }
     });
 
+    test('nur bekannte harmlose Typen öffnen direkt, Tricks mit Punkt am Ende greifen nicht', () {
+      for (final n in ['Rechnung.exe.', 'Rechnung.exe. . ', 'a.msc', 'a.inf', 'a.application', 'a.appref-ms',
+          'a.settingcontent-ms', 'a.library-ms', 'a.search-ms', 'a.website', 'a.mht', 'a.iqy', 'a.slk', 'a.ppsm',
+          'a.xlsb', 'a.wsc', 'a.sct', 'a.ps1xml', 'a.psm1', 'a.py', 'a.jnlp', 'a.gadget', 'a.diagcab', 'a.cab',
+          'a.hlp', 'a.cer', 'a.theme', 'a.appinstaller', 'a.desktop', 'a.sh', 'a.unbekannt']) {
+        expect(attachmentOpenable(n), isFalse, reason: n);
+        expect(attachmentOpenable(safeFileName(n)), isFalse, reason: 'bereinigt: $n');
+      }
+      for (final n in ['Vertrag.pptx', 'Scan.TIFF', 'Notiz.odt', 'Sprachnachricht.m4a', 'Video.mp4', 'Einladung.ics']) {
+        expect(attachmentOpenable(n), isTrue, reason: n);
+      }
+    });
+
+    test('Dateinamen wie Windows sie speichert', () {
+      expect(safeFileName('Rechnung.exe.'), 'Rechnung.exe');
+      expect(safeFileName('Rechnung.exe . .'), 'Rechnung.exe');
+      expect(safeFileName('foto\u202Egpj.exe'), 'fotogpj.exe');
+      expect(safeFileName('CON'), '_CON');
+      expect(safeFileName('nul.txt'), '_nul.txt');
+      expect(safeFileName('Console.txt'), 'Console.txt');
+      expect(safeFileName('...'), 'anhang');
+    });
+
     test('passender Dateityp für Android', () {
       expect(mimeTypeFor('Rechnung.PDF'), 'application/pdf');
       expect(mimeTypeFor('bild.jpeg'), 'image/jpeg');
