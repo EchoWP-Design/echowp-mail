@@ -588,6 +588,13 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
 
     final header = <Widget>[
       if (s.loading) const LinearProgressIndicator(minHeight: 2),
+      if (!s.loading && s.stillLoading && s.items.isNotEmpty)
+        Padding(
+          key: const ValueKey('still-loading'),
+          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
+          child: Text('Wird noch geladen: ${s.stillLoadingFrom.join(', ')}',
+              style: Theme.of(context).textTheme.bodySmall),
+        ),
       if (s.error != null)
         MaterialBanner(
           content: Text(s.error!),
@@ -614,7 +621,9 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                   Center(
                       child: Text(s.stillLoading
                           ? 'Server antwortet langsam – Nachrichten werden noch geladen …'
-                          : (s.searchQuery != null ? 'Keine Treffer' : 'Keine Nachrichten'))),
+                              '${s.stillLoadingFrom.isEmpty ? '' : '\n(${s.stillLoadingFrom.join(', ')})'}'
+                          : (s.searchQuery != null ? 'Keine Treffer' : 'Keine Nachrichten'),
+                          textAlign: TextAlign.center)),
                 ])
               : ListView.separated(
                   controller: _scroll,

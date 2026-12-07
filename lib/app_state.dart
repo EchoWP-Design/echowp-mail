@@ -453,7 +453,16 @@ class AppState extends ChangeNotifier {
       return;
     }
     if (searchQuery != null) return search(searchQuery!);
+    // Läuft für dieselbe Ansicht noch ein (langsamer) Abruf, keinen zweiten dahinter einreihen:
+    // der zweite würde das Ergebnis des ersten verwerfen und selbst wieder warten – „Aktuell“ blieb so leer.
+    final key = unified ? '*' : '$viewAccountId\u0000$viewPath';
+    final running = _inflight;
+    if (running != null && _inflightKey == key) {
+      await running.then<void>((_) {}).timeout(limit, onTimeout: () {});
+      return;
+    }
     final gen = ++_refreshGen;
+    _lateTimer?.cancel();
     loading = true;
     stillLoading = false;
     error = null;
@@ -463,6 +472,18 @@ class AppState extends ChangeNotifier {
     final errors = <String>[];
     final results = <(String, String), List<MailItem>>{};
     final lowest = <String, int>{};
+    final pending = targets.toSet();
+    var late = false;
+    void lateUpdate() {
+      // Server antwortet langsam: jedes Ergebnis sofort nachtragen (nicht auf das langsamste Konto warten)
+      if (!late || gen != _refreshGen) return;
+      _applyRefresh(targets, results, lowest, errors);
+      stillLoadingFrom = _namesOf(pending);
+      stillLoading = pending.isNotEmpty;
+      if (!stillLoading) _lateTimer?.cancel();
+      notifyListeners();
+    }
+
     final job = Future.wait(targets.map((t) async {
       try {
         if (isUnified) {
@@ -474,10 +495,21 @@ class AppState extends ChangeNotifier {
           results[t] = r.items;
         }
       } catch (e) {
-        errors.add('${account(t.$1)?.displayName ?? ''}: ${errText(e)}');
+        final line = '${account(t.$1)?.displayName ?? ''}: ${errText(e)}';
+        if (!errors.contains(line)) errors.add(line);
+      } finally {
+        pending.remove(t);
+        lateUpdate();
       }
     }));
-    var late = false;
+    _inflight = job;
+    _inflightKey = key;
+    unawaited(job.whenComplete(() {
+      if (identical(_inflight, job)) {
+        _inflight = null;
+        _inflightKey = null;
+      }
+    }));
     await job.timeout(limit, onTimeout: () {
       late = true;
       return const [];
@@ -485,23 +517,40 @@ class AppState extends ChangeNotifier {
     if (gen != _refreshGen) return; // inzwischen neuer Abruf/andere Ansicht
     _applyRefresh(targets, results, lowest, errors);
     loading = false;
-    stillLoading = late;
+    stillLoading = pending.isNotEmpty;
+    stillLoadingFrom = _namesOf(pending);
     notifyListeners();
-    if (late) {
-      // Server antwortet langsam: Ergebnis nachtragen, ohne die Ladeanzeige weiterlaufen zu lassen
-      unawaited(job.then((_) {
-        if (gen != _refreshGen) return;
-        _applyRefresh(targets, results, lowest, errors);
+    if (stillLoading) {
+      // Spätestens nach [lateLimit] die Warteanzeige beenden und sagen, wer nicht antwortet.
+      // (Antwortet der Server danach doch noch, wird das Ergebnis trotzdem nachgetragen.)
+      _lateTimer?.cancel();
+      _lateTimer = Timer(lateLimit, () {
+        if (gen != _refreshGen || !stillLoading) return;
         stillLoading = false;
-        notifyListeners();
-      }).catchError((_) {
-        if (gen == _refreshGen && stillLoading) {
-          stillLoading = false;
-          notifyListeners();
+        final names = _namesOf(pending);
+        if (names.isNotEmpty) {
+          error = [
+            if (error != null) error!,
+            'Keine Antwort von: ${names.join(', ')} – „Erneut versuchen“ oder später nochmal.',
+          ].join('\n');
         }
-      }));
+        notifyListeners();
+      });
     }
   }
+
+  Future<List<void>>? _inflight;
+  Timer? _lateTimer;
+  String? _inflightKey;
+
+  /// Höchstdauer, die „Server antwortet langsam …“ angezeigt wird.
+  static Duration lateLimit = const Duration(seconds: 30);
+
+  /// Konten, deren Antwort beim Abruf noch aussteht (Anzeige „wird noch geladen“).
+  List<String> stillLoadingFrom = const [];
+
+  List<String> _namesOf(Iterable<(String, String)> targets) =>
+      {for (final t in targets) account(t.$1)?.displayName ?? t.$1}.toList();
 
   void _applyRefresh(List<(String, String)> targets, Map<(String, String), List<MailItem>> results,
       Map<String, int> lowest, List<String> errors) {
