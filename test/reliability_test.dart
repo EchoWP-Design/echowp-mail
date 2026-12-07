@@ -6,6 +6,7 @@ import 'package:echowp_mail/app_state.dart';
 import 'package:echowp_mail/attachment_open.dart';
 import 'package:echowp_mail/mail_service.dart';
 import 'package:echowp_mail/models.dart';
+import 'package:echowp_mail/screens/home_screen.dart';
 import 'package:echowp_mail/screens/message_screen.dart';
 import 'package:echowp_mail/security_check.dart';
 import 'package:echowp_mail/widgets/folder_pane.dart';
@@ -80,6 +81,47 @@ class _Conn extends AccountConnection {
   Future<MailDetail> fetchDetail(MailItem item, {bool markSeen = true}) async =>
       MailDetail.fromMime(item, em.MimeMessage.parseFromText(raw));
 }
+
+
+/// Konto, dessen Server beim Abruf nicht antwortet (bis [release] abgeschlossen wird).
+class _HangConn extends AccountConnection {
+  final release = Completer<void>();
+  final List<MailItem> mails;
+  int calls = 0;
+  _HangConn(super.account, this.mails);
+
+  @override
+  Future<List<MailItem>> fetchUnseen(String path, {int limit = 150}) async {
+    calls++;
+    await release.future;
+    return mails;
+  }
+
+  @override
+  Future<Map<String, int>> unreadCounts(List<String> paths) async => {};
+}
+
+EchoAccount _acc2() => EchoAccount(
+      id: 'a2',
+      name: 'GMX',
+      email: 'jan@gmx.de',
+      imapHost: 'imap.gmx.net',
+      smtpHost: 'mail.gmx.net',
+      color: 0xFF1E88E5,
+    );
+
+MailItem _mail2(int uid) => MailItem(
+      accountId: 'a2',
+      folderPath: 'INBOX',
+      uid: uid,
+      subject: 'GMX $uid',
+      fromName: 'X',
+      fromEmail: 'x@y.de',
+      date: DateTime(2026, 12, 7, 12, uid),
+      seen: false,
+      flagged: false,
+      hasAttachments: false,
+    );
 
 Future<void> _drain(WidgetTester tester) async {
   for (var i = 0; i < 70; i++) {
@@ -257,6 +299,58 @@ void main() {
       await tester.tap(find.text('Abbrechen'));
       await tester.pumpAndSettle();
       expect(find.text('Anhang nicht direkt öffnen'), findsNothing);
+      await _drain(tester);
+    });
+  });
+
+  group('„Aktuell“ bei langsamem Server', () {
+    testWidgets('ein hängendes Konto blockiert die anderen nicht, Warteanzeige endet nach 30 s', (tester) async {
+      final fast = _Conn(_acc(), server: {'INBOX': [_mail(1, 'INBOX')]});
+      final slow = _HangConn(_acc2(), [_mail2(5)]);
+      final s = AppState()
+        ..accounts = [_acc(), _acc2()]
+        ..folders['a1'] = _folders
+        ..folders['a2'] = _folders;
+      s.mail.put('a1', fast);
+      s.mail.put('a2', slow);
+      await tester.pumpWidget(_wrap(s, const SizedBox()));
+      final done = s.refresh();
+      await tester.pump(const Duration(seconds: 6));
+      await done;
+      expect(s.items.map((i) => i.uid), [1], reason: 'WEB.DE-Mails erscheinen, obwohl GMX noch hängt');
+      expect(s.stillLoading, isTrue);
+      expect(s.stillLoadingFrom, ['GMX']);
+      // weitere Abrufe (Push, Rückkehr in die App) reihen keinen zweiten Abruf ein
+      unawaited(s.refresh());
+      await tester.pump(const Duration(seconds: 6));
+      expect(slow.calls, 1);
+      await tester.pump(const Duration(seconds: 25));
+      expect(s.stillLoading, isFalse);
+      expect(s.error, contains('Keine Antwort von: GMX'));
+      // antwortet GMX doch noch, werden die Mails nachgetragen
+      slow.release.complete();
+      await tester.pump();
+      await tester.pump();
+      expect(s.items.map((i) => i.uid).toSet(), {1, 5});
+      await _drain(tester);
+    });
+
+    testWidgets('Anzeige nennt das Konto, auf das noch gewartet wird', (tester) async {
+      final slow = _HangConn(_acc2(), [_mail2(5)]);
+      final s = AppState()
+        ..accounts = [_acc2()]
+        ..folders['a2'] = _folders;
+      s.mail.put('a2', slow);
+      await tester.pumpWidget(_wrap(s, const HomeScreen()));
+      await tester.pump();
+      unawaited(s.refresh());
+      await tester.pump(const Duration(seconds: 6));
+      expect(find.textContaining('werden noch geladen'), findsOneWidget);
+      expect(find.textContaining('(GMX)'), findsOneWidget);
+      slow.release.complete();
+      await tester.pump();
+      await tester.pump();
+      expect(find.text('GMX 5'), findsOneWidget);
       await _drain(tester);
     });
   });
