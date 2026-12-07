@@ -1436,7 +1436,8 @@ void main() {
       const s = AddressSuggestion('Max Muster', 'max@example.de');
       expect(AddressField.applySuggestion('ma', s), 'Max Muster <max@example.de>, ');
       expect(AddressField.applySuggestion('a@b.de, ma', s), 'a@b.de, Max Muster <max@example.de>, ');
-      expect(const AddressSuggestion('Kühn, Martina', 'k@example.de').formatted, 'Kühn Martina <k@example.de>');
+      expect(const AddressSuggestion('Kühn, Martina', 'k@example.de').formatted, '"Kühn, Martina" <k@example.de>');
+      expect(AddressField.currentToken('"Kühn, Martina" <k@example.de>, ma'), 'ma');
     });
 
     testWidgets('Schreiben: Tippen zeigt Vorschlag, Antippen übernimmt ihn', (tester) async {

@@ -1,4 +1,9 @@
-# Übergabe – 2026-12-07
+# Übergabe – 2026-12-07 (abends)
+
+## Nachtrag 6.6.1 (Zweig `fix/aktuell-haengt`)
+- Jans Screenshot nach 6.6.0: „Aktuell“ leer mit „Server antwortet langsam …“. Mit nachgebautem IMAP-Server (`test/imap_server_test.dart`) geprüft: Zeitgrenzen greifen. Ursache: jeder neue `refresh()` (Push, Rückkehr) verwarf das Ergebnis des laufenden (gen) und stellte sich am Lock dahinter an; Hintergrundarbeit lief vor der Liste.
+- Fix: ein Abruf je Ansicht (`_inflight`), Teilergebnisse je Konto sofort (`lateUpdate`), `stillLoadingFrom` nennt Konto, nach `lateLimit` 30 s Fehlermeldung „Keine Antwort von …“; `_Lock` mit Vorrang (Hintergrund: unreadCounts, unseenAmong, checkNew, Tags). Timeouts in `AccountConnection` sind jetzt änderbar (Tests).
+- Offen: Probe-Build, nach Jans Okay mergen → Release 6.6.1; Jan soll bei erneutem Hänger Screenshot schicken (zeigt jetzt das Konto).
 
 ## Ziel der Sitzung
 Jans Wünsche (Version 6.6.0): 1) Spam/Unerwünscht aktualisiert sich beim gezielten Öffnen, 2) Anhänge per Antippen öffnen (nicht nur speichern), 3) Hänger „Ordner konnten nicht geladen werden“ / „Ordner werden geladen …“ beheben.

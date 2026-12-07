@@ -1,9 +1,13 @@
 import 'dart:async';
+import 'dart:collection';
 import 'dart:math';
 import 'dart:typed_data';
 
 import 'package:enough_mail/enough_mail.dart' as em;
 
+export 'address.dart';
+
+import 'address.dart';
 import 'models.dart';
 import 'pgp.dart';
 import 'tags.dart';
@@ -29,14 +33,43 @@ String imapUidSet(Iterable<int> uids) {
   return out.join(',');
 }
 
+/// Reihenfolge für Zugriffe auf eine IMAP-Verbindung (IMAP kennt nur einen ausgewählten Ordner).
+/// Was Jan gerade sehen will (Liste, Mail, Suche, Löschen …) kommt vor Hintergrundarbeit
+/// (Zähler, „neu“-Abgleich, Abruf neuer Mails, Tags) – sonst wartet „Aktuell“ hinter ihr.
 class _Lock {
-  Future<void> _last = Future.value();
-  Future<T> run<T>(Future<T> Function() fn) {
-    final prev = _last;
-    final done = Completer<void>();
-    _last = done.future;
-    return prev.then((_) => fn()).whenComplete(() => done.complete());
+  bool _busy = false;
+  final _urgent = Queue<Completer<void>>();
+  final _background = Queue<Completer<void>>();
+
+  /// Wartende Aufträge (für Tests).
+  int get waiting => _urgent.length + _background.length;
+
+  Future<T> run<T>(Future<T> Function() fn, {bool background = false}) async {
+    if (_busy) {
+      final turn = Completer<void>();
+      (background ? _background : _urgent).add(turn);
+      await turn.future;
+    } else {
+      _busy = true;
+    }
+    try {
+      return await fn();
+    } finally {
+      if (_urgent.isNotEmpty) {
+        _urgent.removeFirst().complete();
+      } else if (_background.isNotEmpty) {
+        _background.removeFirst().complete();
+      } else {
+        _busy = false;
+      }
+    }
   }
+}
+
+class PageResult {
+  final List<MailItem> items;
+  final int lowestSeq;
+  const PageResult(this.items, this.lowestSeq);
 }
 
 /// Verbindung zum Server ließ sich nicht aufbauen (Netz weg, Server antwortet nicht, Anmeldung scheitert).
@@ -54,11 +87,6 @@ class ServerUnreachable implements Exception {
   String toString() => 'Server gerade nicht erreichbar – neuer Versuch in Kürze';
 }
 
-class PageResult {
-  final List<MailItem> items;
-  final int lowestSeq;
-  const PageResult(this.items, this.lowestSeq);
-}
 
 class MailDetail {
   final MailItem item;
@@ -91,9 +119,7 @@ class MailDetail {
   /// [content]: innere (entschlüsselte) Nachricht, [plainText]: entschlüsselter/geprüfter Inline-Text.
   factory MailDetail.fromMime(MailItem item, em.MimeMessage m,
       {em.MimeMessage? content, String? plainText, PgpStatus? pgp}) {
-    String fmt(List<em.MailAddress>? l) => (l ?? const [])
-        .map((a) => (a.personalName?.isNotEmpty ?? false) ? '${a.personalName} <${a.email}>' : a.email)
-        .join(', ');
+    String fmt(List<em.MailAddress>? l) => (l ?? const []).map(formatAddress).join(', ');
     final c = content ?? m;
     String? html;
     String text = '';
@@ -134,10 +160,10 @@ class MailDetail {
       html,
       text,
       atts,
-      m.from ?? const [],
-      m.to ?? const [],
-      m.cc ?? const [],
-      m.replyTo ?? const [],
+      [for (final a in m.from ?? const <em.MailAddress>[]) cleanAddress(a)],
+      [for (final a in m.to ?? const <em.MailAddress>[]) cleanAddress(a)],
+      [for (final a in m.cc ?? const <em.MailAddress>[]) cleanAddress(a)],
+      [for (final a in m.replyTo ?? const <em.MailAddress>[]) cleanAddress(a)],
       m.getHeaderValue('message-id'),
       m.getHeaderValue('references'),
       status,
@@ -306,7 +332,7 @@ class AccountConnection {
   AccountConnection(this.account);
 
   /// Höchstdauer für Verbindungsaufbau + Anmeldung.
-  static const connectTimeout = Duration(seconds: 20);
+  static Duration connectTimeout = const Duration(seconds: 20);
 
   /// Zählt Verbindungs-Neustarts: eine Verbindung, die erst nach einem Abbruch (Zeitüberschreitung)
   /// fertig wird, darf die inzwischen neue nicht mehr ersetzen.
@@ -366,12 +392,12 @@ class AccountConnection {
 
   /// Obergrenze für einen Serverbefehl: hängt eine Verbindung, wird sie getrennt,
   /// damit nachfolgende Abrufe nicht endlos warten.
-  static const opTimeout = Duration(seconds: 45);
+  static Duration opTimeout = const Duration(seconds: 45);
 
   /// Nach so langer Pause wird die Verbindung erst kurz geprüft (NOOP): Mobilfunk/Standby
   /// trennen Verbindungen oft still, der nächste Befehl hinge sonst bis [opTimeout].
-  static const idleCheckAfter = Duration(seconds: 90);
-  static const idleCheckTimeout = Duration(seconds: 8);
+  static Duration idleCheckAfter = const Duration(seconds: 90);
+  static Duration idleCheckTimeout = const Duration(seconds: 8);
   DateTime _lastUse = DateTime.now();
 
   /// Server gerade nicht erreichbar: bis dahin scheitern weitere Aufträge sofort, statt
@@ -410,7 +436,7 @@ class AccountConnection {
     return _ensure();
   }
 
-  Future<T> _run<T>(Future<T> Function(em.ImapClient c) fn) => _lock.run(() async {
+  Future<T> _run<T>(Future<T> Function(em.ImapClient c) fn, {bool background = false}) => _lock.run(() async {
         if (_client == null && unreachable) throw const ServerUnreachable();
         Future<T> once() => (() async => fn(await _ensureAlive()))()
             .timeout(opTimeout)
@@ -443,7 +469,7 @@ class AccountConnection {
             rethrow;
           }
         }
-      });
+      }, background: background);
 
   Future<em.Mailbox> _select(em.ImapClient c, String path, {bool force = false}) async {
     final current = _selectedBox;
@@ -498,7 +524,7 @@ class AccountConnection {
           } catch (_) {}
         }
         return out;
-      });
+      }, background: true);
 
   /// Welche der [uids] liegen noch ungelesen in [path]? (Abgleich für den „neu“-Zähler:
   /// anderswo gelesene, verschobene oder gelöschte Mails fallen heraus.)
@@ -508,7 +534,7 @@ class AccountConnection {
         await _select(c, path, force: true);
         final res = await c.uidSearchMessages(searchCriteria: 'UNSEEN UID ${imapUidSet(list)}');
         return (res.matchingSequence?.toList() ?? const <int>[]).toSet();
-      });
+      }, background: true);
 
   Future<PageResult> fetchList(String path, {int? beforeSeq, int count = 40}) => _run((c) async {
         final box = await _select(c, path, force: beforeSeq == null);
@@ -612,7 +638,7 @@ class AccountConnection {
           await c.uidCopy(seq, targetMailboxPath: gmailLabel);
         }
         return stored;
-      });
+      }, background: true);
 
   /// Entfernt den Tag [keyword] (Gmail-Labels bleiben – die entfernt man in Gmail selbst).
   Future<void> removeTag(String path, List<int> uids, String keyword) => _run((c) async {
@@ -620,7 +646,7 @@ class AccountConnection {
         await _select(c, path, force: true);
         await c.uidStore(em.MessageSequence.fromIds(uids, isUid: true), [keyword],
             action: em.StoreAction.remove, silent: true);
-      });
+      }, background: true);
 
   Future<void> move(String path, List<int> uids, String target) => _run((c) async {
         if (path == target) return;
@@ -672,7 +698,7 @@ class AccountConnection {
             .where((i) => !i.seen && i.uid >= lastUidNext)
             .toList();
         return (next, items);
-      });
+      }, background: true);
 }
 
 /// Baut die (verschlüsselte) IMAP-Verbindung auf, noch ohne Anmeldung.
@@ -848,28 +874,3 @@ String safeFileName(String name) {
   return n;
 }
 
-final _emailRe = RegExp(r"^[^\s@<>(),;:\\\[\]\x00-\x1F]+@[^\s@<>(),;:\\\[\]\x00-\x1F]+\.[^\s@<>(),;:\\\[\]\x00-\x1F]+$");
-
-/// Zerlegt "Max <max@x.de>, anna@y.de" in Adressen.
-List<em.MailAddress> parseAddresses(String input) {
-  final out = <em.MailAddress>[];
-  for (final raw in input.split(RegExp(r'[,;]'))) {
-    final s = raw.trim();
-    if (s.isEmpty) continue;
-    final m = RegExp(r'^(.*)<\s*([^>]+@[^>]+)\s*>$').firstMatch(s);
-    if (m != null) {
-      final name = stripLineBreaks(m.group(1)!.replaceAll('"', ''));
-      final email = m.group(2)!.trim();
-      if (!_emailRe.hasMatch(email)) throw FormatException('Ungültige Adresse: $email');
-      out.add(em.MailAddress(name.isEmpty ? null : name, email));
-    } else if (_emailRe.hasMatch(s)) {
-      out.add(em.MailAddress(null, s));
-    } else {
-      throw FormatException('Ungültige Adresse: $s');
-    }
-  }
-  return out;
-}
-
-String formatAddress(em.MailAddress a) =>
-    (a.personalName?.isNotEmpty ?? false) ? '${a.personalName} <${a.email}>' : a.email;

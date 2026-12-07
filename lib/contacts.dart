@@ -3,6 +3,8 @@ import 'dart:math';
 
 import 'package:shared_preferences/shared_preferences.dart';
 
+import 'address.dart';
+
 /// Eintrag im Adressbuch.
 class Contact {
   String id;
@@ -98,8 +100,7 @@ class AddressSuggestion {
 
   /// So landet die Adresse im Feld („Max Muster <max@x.de>“).
   String get formatted {
-    final n = name.replaceAll(RegExp(r'[<>",;\r\n]'), ' ').replaceAll(RegExp(r'\s+'), ' ').trim();
-    return n.isEmpty ? email : '$n <$email>';
+    return formatNameEmail(name, email);
   }
 
   @override
