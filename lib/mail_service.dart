@@ -4,6 +4,9 @@ import 'dart:typed_data';
 
 import 'package:enough_mail/enough_mail.dart' as em;
 
+export 'address.dart';
+
+import 'address.dart';
 import 'models.dart';
 import 'pgp.dart';
 import 'tags.dart';
@@ -91,9 +94,7 @@ class MailDetail {
   /// [content]: innere (entschlüsselte) Nachricht, [plainText]: entschlüsselter/geprüfter Inline-Text.
   factory MailDetail.fromMime(MailItem item, em.MimeMessage m,
       {em.MimeMessage? content, String? plainText, PgpStatus? pgp}) {
-    String fmt(List<em.MailAddress>? l) => (l ?? const [])
-        .map((a) => (a.personalName?.isNotEmpty ?? false) ? '${a.personalName} <${a.email}>' : a.email)
-        .join(', ');
+    String fmt(List<em.MailAddress>? l) => (l ?? const []).map(formatAddress).join(', ');
     final c = content ?? m;
     String? html;
     String text = '';
@@ -134,10 +135,10 @@ class MailDetail {
       html,
       text,
       atts,
-      m.from ?? const [],
-      m.to ?? const [],
-      m.cc ?? const [],
-      m.replyTo ?? const [],
+      [for (final a in m.from ?? const <em.MailAddress>[]) cleanAddress(a)],
+      [for (final a in m.to ?? const <em.MailAddress>[]) cleanAddress(a)],
+      [for (final a in m.cc ?? const <em.MailAddress>[]) cleanAddress(a)],
+      [for (final a in m.replyTo ?? const <em.MailAddress>[]) cleanAddress(a)],
       m.getHeaderValue('message-id'),
       m.getHeaderValue('references'),
       status,
@@ -848,28 +849,3 @@ String safeFileName(String name) {
   return n;
 }
 
-final _emailRe = RegExp(r"^[^\s@<>(),;:\\\[\]\x00-\x1F]+@[^\s@<>(),;:\\\[\]\x00-\x1F]+\.[^\s@<>(),;:\\\[\]\x00-\x1F]+$");
-
-/// Zerlegt "Max <max@x.de>, anna@y.de" in Adressen.
-List<em.MailAddress> parseAddresses(String input) {
-  final out = <em.MailAddress>[];
-  for (final raw in input.split(RegExp(r'[,;]'))) {
-    final s = raw.trim();
-    if (s.isEmpty) continue;
-    final m = RegExp(r'^(.*)<\s*([^>]+@[^>]+)\s*>$').firstMatch(s);
-    if (m != null) {
-      final name = stripLineBreaks(m.group(1)!.replaceAll('"', ''));
-      final email = m.group(2)!.trim();
-      if (!_emailRe.hasMatch(email)) throw FormatException('Ungültige Adresse: $email');
-      out.add(em.MailAddress(name.isEmpty ? null : name, email));
-    } else if (_emailRe.hasMatch(s)) {
-      out.add(em.MailAddress(null, s));
-    } else {
-      throw FormatException('Ungültige Adresse: $s');
-    }
-  }
-  return out;
-}
-
-String formatAddress(em.MailAddress a) =>
-    (a.personalName?.isNotEmpty ?? false) ? '${a.personalName} <${a.email}>' : a.email;
