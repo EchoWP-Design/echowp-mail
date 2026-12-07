@@ -240,6 +240,17 @@ class FolderInfo {
     this.special = false,
   });
 
+  Map<String, dynamic> toJson() =>
+      {'p': path, 'n': name, 'r': role, 's': selectable, 'd': depth, if (special) 'x': true};
+  factory FolderInfo.fromJson(Map<String, dynamic> j) => FolderInfo(
+        path: j['p'] as String,
+        name: j['n'] as String? ?? j['p'] as String,
+        role: j['r'] as String? ?? 'other',
+        selectable: j['s'] as bool? ?? true,
+        depth: j['d'] as int? ?? 0,
+        special: j['x'] as bool? ?? false,
+      );
+
   FolderInfo withRole(String r, {bool? special}) => FolderInfo(
         path: path,
         name: name,

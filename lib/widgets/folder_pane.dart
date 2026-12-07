@@ -148,13 +148,40 @@ class _AccountBlock extends StatelessWidget {
                 style: TextStyle(fontSize: 12, color: fg.withValues(alpha: 0.85)), overflow: TextOverflow.ellipsis),
             initiallyExpanded: s.viewAccountId == acc.id || s.accounts.length == 1,
             onExpansionChanged: (open) {
-              if (open && s.folders[acc.id] == null) s.loadFolders(acc.id);
+              if (open && (s.folders[acc.id] == null || s.folderErrors[acc.id] != null)) {
+                s.loadFolders(acc.id, manual: true);
+              }
               if (open) s.loadUnread(acc.id);
             },
             children: [
-              if (s.folders[acc.id] == null)
+              if (s.folders[acc.id] == null && s.folderErrors[acc.id] != null)
+                // Laden gescheitert: Grund zeigen und neu versuchen lassen (die App versucht es auch selbst)
+                ListTile(
+                  key: ValueKey('folders-error-${acc.id}'),
+                  dense: true,
+                  leading: Icon(Icons.cloud_off, size: 20, color: fg),
+                  title: Text('Ordner konnten nicht geladen werden', style: TextStyle(color: fg)),
+                  subtitle: Text(s.folderErrors[acc.id]!,
+                      maxLines: 3, overflow: TextOverflow.ellipsis, style: TextStyle(color: fg.withValues(alpha: 0.85))),
+                  trailing: TextButton(
+                    key: ValueKey('folders-retry-${acc.id}'),
+                    onPressed: () => s.loadFolders(acc.id, manual: true),
+                    child: const Text('Erneut versuchen'),
+                  ),
+                )
+              else if (s.folders[acc.id] == null)
                 const ListTile(dense: true, title: Text('Ordner werden geladen …'))
-              else
+              else ...[
+                if (s.folderErrors[acc.id] != null)
+                  // Zuletzt bekannte Ordner werden angezeigt, der Server antwortet gerade nicht
+                  ListTile(
+                    key: ValueKey('folders-offline-${acc.id}'),
+                    dense: true,
+                    leading: Icon(Icons.cloud_off, size: 18, color: fg),
+                    title: Text('Server nicht erreichbar – Stand von zuletzt',
+                        style: TextStyle(fontSize: 12, color: fg.withValues(alpha: 0.85))),
+                    onTap: () => s.loadFolders(acc.id, manual: true),
+                  ),
                 for (final f in sortFolders(s.folders[acc.id]!))
                   Focus(
                     // Tastatur: Umschalt+F10 bzw. Menütaste auf dem markierten Ordner öffnet das Kontextmenü
@@ -210,6 +237,7 @@ class _AccountBlock extends StatelessWidget {
                     ),
                   ),
                   ),
+              ],
               ListTile(
                 dense: true,
                 contentPadding: const EdgeInsets.only(left: 28, right: 16),

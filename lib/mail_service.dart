@@ -39,6 +39,21 @@ class _Lock {
   }
 }
 
+/// Verbindung zum Server ließ sich nicht aufbauen (Netz weg, Server antwortet nicht, Anmeldung scheitert).
+class ConnectFailed implements Exception {
+  final Object cause;
+  const ConnectFailed(this.cause);
+  @override
+  String toString() => '$cause';
+}
+
+/// Der Server war eben nicht erreichbar – neuer Versuch erst nach kurzer Wartezeit.
+class ServerUnreachable implements Exception {
+  const ServerUnreachable();
+  @override
+  String toString() => 'Server gerade nicht erreichbar – neuer Versuch in Kürze';
+}
+
 class PageResult {
   final List<MailItem> items;
   final int lowestSeq;
@@ -290,48 +305,98 @@ class AccountConnection {
 
   AccountConnection(this.account);
 
+  /// Höchstdauer für Verbindungsaufbau + Anmeldung.
+  static const connectTimeout = Duration(seconds: 20);
+
+  /// Zählt Verbindungs-Neustarts: eine Verbindung, die erst nach einem Abbruch (Zeitüberschreitung)
+  /// fertig wird, darf die inzwischen neue nicht mehr ersetzen.
+  int _gen = 0;
+
   Future<em.ImapClient> _ensure() async {
     final existing = _client;
     if (existing != null && existing.isLoggedIn) return existing;
-    final client = await _imapConnect(account);
-    await client.login(account.loginName, account.password);
+    final gen = _gen;
+    em.ImapClient? client;
+    try {
+      client = await _imapConnect(account).timeout(connectTimeout);
+      await client.login(account.loginName, account.password).timeout(connectTimeout);
+    } catch (e) {
+      _drop(client);
+      throw ConnectFailed(e);
+    }
+    if (gen != _gen) {
+      // Inzwischen abgebrochen (Zeitüberschreitung) → diese späte Verbindung verwerfen
+      _drop(client);
+      throw ConnectFailed(TimeoutException('Verbindung abgebrochen'));
+    }
     _client = client;
     _selectedPath = null;
     _selectedBox = null;
     return client;
   }
 
+  static void _drop(em.ImapClient? c) {
+    if (c == null) return;
+    try {
+      c.disconnect().catchError((_) {});
+    } catch (_) {}
+  }
+
   void _reset() {
+    _gen++;
     final c = _client;
     _client = null;
     _selectedPath = null;
     _selectedBox = null;
-    if (c != null) {
-      try {
-        c.disconnect();
-      } catch (_) {}
-    }
+    _drop(c);
   }
 
   Future<void> close() => _lock.run(() async {
         final c = _client;
         _client = null;
+        _gen++;
         if (c != null) {
           try {
-            await c.logout();
-          } catch (_) {}
+            await c.logout().timeout(const Duration(seconds: 5));
+          } catch (_) {
+            _drop(c);
+          }
         }
       });
 
   /// Obergrenze für einen Serverbefehl: hängt eine Verbindung, wird sie getrennt,
   /// damit nachfolgende Abrufe nicht endlos warten.
-  static const opTimeout = Duration(seconds: 60);
+  static const opTimeout = Duration(seconds: 45);
 
   /// Nach so langer Pause wird die Verbindung erst kurz geprüft (NOOP): Mobilfunk/Standby
   /// trennen Verbindungen oft still, der nächste Befehl hinge sonst bis [opTimeout].
   static const idleCheckAfter = Duration(seconds: 90);
   static const idleCheckTimeout = Duration(seconds: 8);
   DateTime _lastUse = DateTime.now();
+
+  /// Server gerade nicht erreichbar: bis dahin scheitern weitere Aufträge sofort, statt
+  /// sich einzeln in die Warteschlange zu stellen und je bis zu einer Minute zu warten.
+  /// (Früher stauten sich so Ordnerliste, Zähler, Abrufe – die App wirkte dauerhaft hängend.)
+  DateTime? _downUntil;
+  int _failures = 0;
+
+  /// Wartezeiten nach Fehlschlägen: 5, 10, 20, höchstens 30 Sekunden.
+  static Duration backoffFor(int failures) => Duration(seconds: min(30, 5 * (1 << min(failures - 1, 3))));
+
+  bool get unreachable {
+    final d = _downUntil;
+    return d != null && DateTime.now().isBefore(d);
+  }
+
+  void _markDown() {
+    _failures++;
+    _downUntil = DateTime.now().add(backoffFor(_failures));
+  }
+
+  /// Wartezeit aufheben (z. B. wenn Jan selbst „Erneut versuchen“ wählt).
+  void retryNow() {
+    _downUntil = null;
+  }
 
   Future<em.ImapClient> _ensureAlive() async {
     final c = _client;
@@ -346,18 +411,37 @@ class AccountConnection {
   }
 
   Future<T> _run<T>(Future<T> Function(em.ImapClient c) fn) => _lock.run(() async {
+        if (_client == null && unreachable) throw const ServerUnreachable();
         Future<T> once() => (() async => fn(await _ensureAlive()))()
             .timeout(opTimeout)
             .whenComplete(() => _lastUse = DateTime.now());
+        Future<T> ok(Future<T> f) async {
+          final r = await f;
+          _failures = 0;
+          _downUntil = null;
+          return r;
+        }
+
         try {
-          return await once();
+          return await ok(once());
         } on TimeoutException {
           _reset();
+          _markDown();
+          rethrow;
+        } on ConnectFailed {
+          _reset();
+          _markDown();
           rethrow;
         } catch (e) {
           // Verbindung neu aufbauen und einmal wiederholen (z. B. nach Server-Timeout)
           _reset();
-          return await once();
+          try {
+            return await ok(once());
+          } catch (e2) {
+            _reset();
+            if (e2 is TimeoutException || e2 is ConnectFailed) _markDown();
+            rethrow;
+          }
         }
       });
 

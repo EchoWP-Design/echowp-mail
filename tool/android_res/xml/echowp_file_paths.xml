@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- EchoWP: Anhänge, die mit anderen Apps geöffnet werden (Cache-Ordner „anhaenge“) -->
+<paths>
+    <cache-path name="anhaenge" path="anhaenge/" />
+</paths>

@@ -233,7 +233,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
       case LogicalKeyboardKey.f3:
         return _openSearch();
       case LogicalKeyboardKey.f5:
-        s.refresh();
+        s.userRefresh();
         return true;
       case LogicalKeyboardKey.contextMenu:
         // Auf einem markierten Ordner öffnet dessen eigenes Kontextmenü (Ordnerleiste)
@@ -504,7 +504,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
               MaterialPageRoute(builder: (_) => AiSortScreen(accountId: s.viewAccountId!, path: s.viewPath)),
             ),
           ),
-        IconButton(tooltip: 'Aktualisieren', icon: const Icon(Icons.refresh), onPressed: s.refresh),
+        IconButton(tooltip: 'Aktualisieren', icon: const Icon(Icons.refresh), onPressed: s.userRefresh),
       ],
     );
   }
@@ -592,7 +592,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
         MaterialBanner(
           content: Text(s.error!),
           leading: const Icon(Icons.error_outline),
-          actions: [TextButton(onPressed: s.refresh, child: const Text('Erneut versuchen'))],
+          actions: [TextButton(onPressed: s.userRefresh, child: const Text('Erneut versuchen'))],
         ),
       // Update-Hinweis: Laufband oben (widgets/update_ticker.dart)
     ];
@@ -607,11 +607,14 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
           ),
         Expanded(
         child: RefreshIndicator(
-          onRefresh: s.refresh,
+          onRefresh: s.userRefresh,
           child: s.items.isEmpty && !s.loading
               ? ListView(physics: const AlwaysScrollableScrollPhysics(), children: [
                   const SizedBox(height: 120),
-                  Center(child: Text(s.searchQuery != null ? 'Keine Treffer' : 'Keine Nachrichten')),
+                  Center(
+                      child: Text(s.stillLoading
+                          ? 'Server antwortet langsam – Nachrichten werden noch geladen …'
+                          : (s.searchQuery != null ? 'Keine Treffer' : 'Keine Nachrichten'))),
                 ])
               : ListView.separated(
                   controller: _scroll,

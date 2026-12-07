@@ -143,8 +143,32 @@ def manifest_open(t: str) -> str:
 
 patch(root / "android/app/src/main/AndroidManifest.xml", manifest_open)
 
+
+# ---------- Android: Anhänge mit anderen Apps öffnen (FileProvider, Pfade in res/xml/echowp_file_paths.xml) ----------
+def manifest_provider(t: str) -> str:
+    if "EchoFileProvider" in t:
+        return t
+    return t.replace(
+        "</application>",
+        '    <provider\n'
+        '            android:name="de.echowp.echowp_mail.EchoFileProvider"\n'
+        '            android:authorities="${applicationId}.files"\n'
+        '            android:exported="false"\n'
+        '            android:grantUriPermissions="true">\n'
+        '            <meta-data\n'
+        '                android:name="android.support.FILE_PROVIDER_PATHS"\n'
+        '                android:resource="@xml/echowp_file_paths" />\n'
+        '        </provider>\n'
+        "    </application>",
+        1,
+    )
+
+
+patch(root / "android/app/src/main/AndroidManifest.xml", manifest_provider)
+
 MAIN_ACTIVITY = """package de.echowp.echowp_mail
 
+import android.content.ActivityNotFoundException
 import android.content.Intent
 import android.net.Uri
 import android.os.Build
@@ -152,6 +176,10 @@ import android.provider.OpenableColumns
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
+import androidx.core.content.FileProvider
+
+// EchoWP: eigener FileProvider (eigene Klasse, damit er nicht mit FileProvidern von Plugins kollidiert)
+class EchoFileProvider : FileProvider()
 
 // EchoWP: gibt mailto-Links, geteilte und geöffnete Dateien an Dart weiter (Kanal "echowp/open")
 class MainActivity : FlutterActivity() {
@@ -166,6 +194,9 @@ class MainActivity : FlutterActivity() {
                 if (call.method == "initial") {
                     result.success(pending)
                     pending = null
+                } else if (call.method == "view") {
+                    // Anhang mit passender App öffnen (Datei liegt im Cache-Ordner „anhaenge“)
+                    result.success(view(call.argument<String>("path"), call.argument<String>("mime")))
                 } else {
                     result.notImplemented()
                 }
@@ -178,6 +209,25 @@ class MainActivity : FlutterActivity() {
         setIntent(intent)
         val d = describe(intent) ?: return
         channel?.invokeMethod("open", d)
+    }
+
+    private fun view(path: String?, mime: String?): Boolean {
+        if (path == null) return false
+        return try {
+            val uri = FileProvider.getUriForFile(this, "$packageName.files", java.io.File(path))
+            val i = Intent(Intent.ACTION_VIEW).apply {
+                setDataAndType(uri, mime ?: "*/*")
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            startActivity(Intent.createChooser(i, null).apply {
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
+            })
+            true
+        } catch (e: ActivityNotFoundException) {
+            false
+        } catch (e: Exception) {
+            false
+        }
     }
 
     @Suppress("DEPRECATION")
@@ -285,6 +335,9 @@ def gradle_kts(t: str) -> str:
     t = t.replace('signingConfigs.getByName("debug")', 'signingConfigs.getByName("release")')
     if "desugar_jdk_libs" not in t:
         t += '\ndependencies {\n    coreLibraryDesugaring("com.android.tools:desugar_jdk_libs:2.1.4")\n}\n'
+    # FileProvider für „Anhang öffnen“
+    if "androidx.core:core" not in t:
+        t += '\ndependencies {\n    implementation("androidx.core:core:1.13.1")\n}\n'
     return t
 
 
@@ -309,6 +362,8 @@ def gradle_groovy(t: str) -> str:
     t = t.replace("signingConfig signingConfigs.debug", "signingConfig signingConfigs.release")
     if "desugar_jdk_libs" not in t:
         t += "\ndependencies {\n    coreLibraryDesugaring 'com.android.tools:desugar_jdk_libs:2.1.4'\n}\n"
+    if "androidx.core:core" not in t:
+        t += "\ndependencies {\n    implementation 'androidx.core:core:1.13.1'\n}\n"
     return t
 
 
