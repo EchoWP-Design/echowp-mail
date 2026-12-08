@@ -1,3 +1,15 @@
+# Übergabe – 2026-12-08
+
+## 6.6.4 (Zweig `feature/drag-drop-ordner`)
+- Jans Wunsch: Mails per Drag & Drop aus „Aktuell“ (und jeder anderen Liste) in Ordner verschieben, Wischgesten unverändert.
+- `lib/widgets/mail_drag.dart`: `MailDrag` (nur dasselbe Konto, nicht der eigene Ordner), `MailDraggable` (zwei verzögerte Erkenner: Finger 500 ms, Maus 250 ms – schnelles Wischen bleibt beim `Dismissible`), `MailDropPanel` (Ablagefläche unten mit Ordner-Kacheln, Pfeile blättern beim Drüberziehen).
+- `home_screen`: Stack/Listener stehen immer im Baum (sonst wird die Liste beim Ziehstart neu gebaut und das Ziehen bricht ab). Halten ohne Ziehen: Finger → auswählen (wie bisher), Maus → Klick (öffnen). Ausgewählte Mails werden gemeinsam gezogen.
+- Ordnerleiste (breites Fenster): Ordner sind ebenfalls Ablageziele.
+- Tests: Gruppe „Drag & Drop in Ordner“ (5), alle 212 grün, analyze ohne Fehler.
+
+## Offen / nächster Schritt
+1. Jan testet auf Handy und PC; nach Jans Okay mergen → Release 6.6.4
+
 # Übergabe – 2026-12-07 (abends)
 
 ## Nachtrag 6.6.1 (Zweig `fix/aktuell-haengt`)

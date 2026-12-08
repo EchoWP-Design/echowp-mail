@@ -12,7 +12,7 @@ class MailTile extends StatelessWidget {
   /// Hintergrundfarbe des Postfachs (Ansicht „Aktuell“), leicht hinterlegt.
   final Color? tint;
   final VoidCallback onTap;
-  final VoidCallback onLongPress;
+  final VoidCallback? onLongPress;
   final VoidCallback onAvatarTap;
   final VoidCallback? onStarTap;
   /// Tags der Mail (aus IMAP-Keywords), unter dem Betreff angezeigt.
@@ -26,7 +26,7 @@ class MailTile extends StatelessWidget {
     required this.accountColor,
     this.tint,
     required this.onTap,
-    required this.onLongPress,
+    this.onLongPress,
     required this.onAvatarTap,
     this.onStarTap,
     this.tags = const [],
