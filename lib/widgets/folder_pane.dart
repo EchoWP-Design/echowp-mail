@@ -10,6 +10,7 @@ import '../screens/contacts_screen.dart';
 import '../screens/settings_screen.dart';
 import 'common.dart';
 import 'folder_sync_sheet.dart';
+import 'mail_drag.dart';
 
 class FolderPane extends StatelessWidget {
   final bool inDrawer;
@@ -196,10 +197,18 @@ class _AccountBlock extends StatelessWidget {
                       }
                       return KeyEventResult.ignored;
                     },
-                    child: GestureDetector(
+                    // Drag & Drop: gezogene Mails desselben Kontos hier ablegen = verschieben
+                    child: DragTarget<MailDrag>(
+                    onWillAcceptWithDetails: (d) => d.data.canDropOn(acc.id, f),
+                    onAcceptWithDetails: (d) {
+                      s.moveItems(d.data.items, f.path);
+                      if (s.selection.isNotEmpty) s.clearSelection();
+                    },
+                    builder: (context, cand, _) => GestureDetector(
                     // Rechtsklick (PC) öffnet ebenfalls das Kontextmenü
                     onSecondaryTap: f.selectable ? () => showFolderSyncSheet(context, acc, f) : null,
                     child: ListTile(
+                      tileColor: cand.isNotEmpty ? selectedBg : null,
                       key: ValueKey('folder-${acc.id}-${f.path}'),
                       dense: true,
                       enabled: f.selectable,
@@ -235,6 +244,7 @@ class _AccountBlock extends StatelessWidget {
                       },
                       onLongPress: f.selectable ? () => showFolderSyncSheet(context, acc, f) : null,
                     ),
+                  ),
                   ),
                   ),
               ],

@@ -13,6 +13,7 @@ import '../widgets/common.dart';
 import '../widgets/folder_jump.dart';
 import '../widgets/folder_pane.dart';
 import '../widgets/folder_sync_sheet.dart';
+import '../widgets/mail_drag.dart';
 import '../widgets/mail_tile.dart';
 import '../widgets/shortcuts_help.dart';
 import 'account_edit_screen.dart';
@@ -49,6 +50,15 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   /// Tastaturfokus der Mail-Liste: Pfeile/Eingabe/Leertaste steuern dann die Liste.
   final _listFocus = FocusNode(debugLabel: 'mail-list');
   late final AppState _state;
+
+  /// Drag & Drop: gerade gezogene Mails, zurückgelegte Strecke, Ablagefläche sichtbar.
+  MailDrag? _drag;
+  double _dragDistance = 0;
+  bool _dropPanel = false;
+  int _dragGen = 0;
+
+  /// Ab dieser Strecke gilt Halten + Ziehen als Verschieben (darunter: wie bisher auswählen).
+  static const _dragSlop = 16.0;
 
   @override
   void initState() {
@@ -434,6 +444,33 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     } else {
       body = list;
     }
+    // Ablagefläche beim Ziehen unten über der Liste: Ordner desselben Kontos.
+    // Stack/Listener immer im Baum, sonst würde die Liste beim Start des Ziehens neu aufgebaut.
+    {
+      final drag = _drag;
+      body = Stack(children: [
+        Positioned.fill(child: body),
+        if (drag != null && _dropPanel)
+          Positioned(
+            left: 0,
+            right: 0,
+            bottom: 0,
+            child: LayoutBuilder(builder: (context, _) {
+              final h = MediaQuery.sizeOf(context).height;
+              return ConstrainedBox(
+                constraints: BoxConstraints(maxHeight: h * 0.45),
+                child: MailDropPanel(state: s, drag: drag, onDrop: (path) => _dropOn(s, drag, path)),
+              );
+            }),
+          ),
+      ]);
+      // Sicherheitsnetz: Finger/Maus losgelassen, ohne dass das Ziehen sauber endete
+      body = Listener(
+        onPointerUp: (_) => _drag == null ? null : _endDragSoon(),
+        onPointerCancel: (_) => _drag == null ? null : _endDragSoon(),
+        child: body,
+      );
+    }
 
     return Scaffold(
       key: _scaffoldKey,
@@ -700,19 +737,78 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
         final action = d == DismissDirection.startToEnd ? right : left;
         s.removeWithUndo([item], action, target: pendingTarget);
       },
-      child: MailTile(
+      child: MailDraggable(
+        data: _dragData(s, item),
+        onStarted: () => setState(() {
+          _dragGen++;
+          _drag = _dragData(s, item);
+          _dragDistance = 0;
+          _dropPanel = false;
+        }),
+        onUpdate: (d) {
+          _dragDistance += d.distance;
+          if (!_dropPanel && _dragDistance > _dragSlop) setState(() => _dropPanel = true);
+        },
+        onEnd: (accepted, mouse) {
+          if (!accepted && _dragDistance <= _dragSlop) {
+            // Nur gehalten, nicht gezogen: Finger → wie bisher auswählen; Maus → war ein (langsamer) Klick
+            if (mouse && !selectionMode) {
+              _open(s, item, wide);
+            } else {
+              s.toggleSelect(item);
+            }
+          }
+          _clearDrag();
+        },
+        child: MailTile(
         item: item,
         selected: s.selection.contains(item.key),
         opened: (wide && s.openItem?.key == item.key) || (!wide && s.cursor?.key == item.key),
         accountColor: s.unified && s.accounts.length > 1 && acc != null ? Color(acc.color) : null,
         tint: s.unified && s.searchQuery == null && acc != null ? Color(acc.color) : null,
         onTap: () => selectionMode ? s.toggleSelect(item) : _open(s, item, wide),
-        onLongPress: () => s.toggleSelect(item),
+        // Langes Drücken: über MailDraggable (halten = auswählen, halten + ziehen = verschieben)
+        onLongPress: null,
         onAvatarTap: () => s.toggleSelect(item),
         onStarTap: () => s.setFlagged([item], !item.flagged),
         tags: item.keywords.isEmpty ? const [] : tagsOf(item, s.tagCatalogMap),
       ),
+      ),
     );
+  }
+
+  /// Was gezogen wird: die ausgewählten Mails, wenn diese dazugehört und alle aus einem
+  /// Konto und Ordner stammen – sonst nur diese eine Mail.
+  MailDrag _dragData(AppState s, MailItem item) {
+    if (s.selection.contains(item.key)) {
+      final sel = s.selectedItems;
+      if (sel.isNotEmpty && sel.map((i) => '${i.accountId}|${i.folderPath}').toSet().length == 1) {
+        return MailDrag(sel);
+      }
+    }
+    return MailDrag([item]);
+  }
+
+  void _dropOn(AppState s, MailDrag drag, String path) {
+    s.moveItems(drag.items, path);
+    if (s.selection.isNotEmpty) s.clearSelection();
+    _clearDrag();
+  }
+
+  void _clearDrag() {
+    if (!mounted || _drag == null) return;
+    setState(() {
+      _drag = null;
+      _dropPanel = false;
+    });
+  }
+
+  void _endDragSoon() {
+    // Das reguläre Ende (Ablegen/Abbrechen) kommt im selben Durchlauf; nur falls es ausbleibt
+    final gen = _dragGen;
+    Future.delayed(const Duration(milliseconds: 300), () {
+      if (gen == _dragGen) _clearDrag();
+    });
   }
 }
 

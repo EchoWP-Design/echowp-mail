@@ -4,7 +4,7 @@
 
 Eigener E-Mail-Client für **Android** und **Windows 11** mit mehreren Konten, Push, Kalender, OpenPGP und KI-Funktionen über die Claude API und dem EchoWP-Design in Schwarz-Gelb.
 
-**Aktuelle Version: 6.6.3** – Download unter [Releases](https://github.com/EchoWP-Design/echowp-mail/releases/latest)
+**Aktuelle Version: 6.6.4** – Download unter [Releases](https://github.com/EchoWP-Design/echowp-mail/releases/latest)
 
 ## Download
 
@@ -31,6 +31,7 @@ Updates werden einfach über die vorhandene App installiert (gleiche Signatur, s
 
 ### Lesen und Bearbeiten
 - Frei einstellbare Wischgesten: Löschen, Archivieren, Gelesen, **Stern**, Verschieben, KI-Ordnervorschlag – mit „Rückgängig“
+- **Drag & Drop**: Mail lange drücken (Handy) bzw. mit der Maus kurz halten (PC) und auf einen Ordner desselben Kontos ziehen
 - **Stern-Markierung** (wie Gmail-Stern): Stern-Mails bleiben auch gelesen in „Aktuell“
 - Mehrfachauswahl, Serversuche (Betreff, Absender, Text), Lesen als HTML oder Text, **Anhänge per Antippen öffnen** (PDF-Betrachter, Bilder, Office …) oder speichern
 - Antworten / Allen antworten / Weiterleiten, Anhänge senden, Signatur je Konto
@@ -106,6 +107,7 @@ Konten, Einstellungen, Adressbuch, Gedächtnis und Kalender liegen AES-256-versc
 
 | Version | Neu |
 |---|---|
+| **6.6.4** | **Mails per Drag & Drop verschieben** (zusätzlich zu den Wischgesten): Handy – Mail lange drücken und ziehen, unten erscheinen die Ordner des Kontos zum Ablegen; PC – Mail mit der Maus kurz gedrückt halten und auf einen Ordner der Ordnerleiste oder der Ablagefläche ziehen. Nur Ordner desselben Kontos; ausgewählte Mails werden gemeinsam verschoben; „Rückgängig“ wie gewohnt. Nur lange drücken ohne Ziehen wählt die Mail weiterhin aus |
 | **6.6.3** | Einstellungen → Über: **Lizenzen** (alle verwendeten Open-Source-Bausteine mit Lizenztext) und Link zur **Datenschutzerklärung**. OpenPGP: Steht in einer Mail Text vor oder nach einem signierten bzw. verschlüsselten Block, zeigt die App ihn abgesetzt und gekennzeichnet („Nicht von der Signatur erfasst“) statt vermischt unter „Signatur gültig“. Build: feste Versionen aller Bausteine (`pubspec.lock`) und feste Flutter-Version |
 | 6.6.2 | Sicherheit Kalender: Bei der Kalendersuche geht das Passwort nur noch an einen Server, der ausdrücklich danach fragt, nie über unverschlüsseltes http und nie an einen fremden Server nach einer Weiterleitung (gilt auch für Kalender-Abos mit Anmeldung). Sicherheit Anhänge: Direkt öffnen lassen sich nur noch bekannte harmlose Dateitypen (PDF, Bilder, Office ohne Makros, Text, Audio, Video, ZIP), alles andere nur speichern; Namenstricks wie „Rechnung.exe.“ (Punkt am Ende), unsichtbare Richtungszeichen und Windows-Gerätenamen (CON, NUL …) werden entschärft |
 | 6.6.1 | Fix: „Aktuell“ blieb bei „Server antwortet langsam“ leer. Ein neuer Abruf (Push, Rückkehr in die App) verwarf das Ergebnis des noch laufenden und stellte sich dahinter an – jetzt läuft je Ansicht nur ein Abruf. Mails eines Kontos erscheinen, sobald es antwortet, auch wenn ein anderes noch hängt; die Anzeige nennt das wartende Konto und endet spätestens nach 30 s mit „Keine Antwort von …“. Die sichtbare Liste hat Vorrang vor Hintergrundarbeit (Zähler, Abgleich). Fix Antworten: Absenderadressen mit Namen (z. B. „Muster, Max“ oder Name und Adresse ohne spitze Klammern) werden sauber übernommen statt beim Senden als „Ungültige Adresse“ abgelehnt |

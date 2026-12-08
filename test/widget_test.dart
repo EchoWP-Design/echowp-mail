@@ -32,6 +32,7 @@ import 'package:echowp_mail/widgets/common.dart';
 import 'package:echowp_mail/win_trust.dart';
 import 'package:echowp_mail/widgets/folder_pane.dart';
 import 'package:echowp_mail/widgets/folder_sync_sheet.dart';
+import 'package:echowp_mail/widgets/mail_drag.dart';
 import 'package:echowp_mail/widgets/mail_tile.dart';
 import 'package:echowp_mail/widgets/update_ticker.dart';
 import 'package:flutter/gestures.dart';
@@ -142,6 +143,139 @@ void main() {
         final fg = onColor(Color(c));
         expect(fg == Colors.white || fg == Colors.black87, isTrue);
       }
+    });
+  });
+
+  group('Drag & Drop in Ordner', () {
+    AppState setup(List<MailItem> mails) {
+      SharedPreferences.setMockInitialValues({});
+      FlutterSecureStorage.setMockInitialValues({});
+      final b = EchoAccount(
+          id: 'b2', name: 'Zweites', email: 'zwei@example.de', imapHost: 'i', smtpHost: 's', color: 0xFF43A047);
+      return AppState()
+        ..accounts = [_acc(), b]
+        ..folders['a1'] = _folders
+        ..folders['b2'] = const [
+          FolderInfo(path: 'INBOX', name: 'INBOX', role: 'inbox', selectable: true, depth: 0),
+          FolderInfo(path: 'Fremd', name: 'Fremd', role: 'other', selectable: true, depth: 0),
+        ]
+        ..items = mails;
+    }
+
+    testWidgets('Handy: lange drücken, ziehen, auf Ordner ablegen → verschoben', (tester) async {
+      tester.view.physicalSize = const Size(420, 900);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      final s = setup([_mail(1), _mail(2)]);
+      await tester.pumpWidget(_wrap(s, const HomeScreen()));
+      await tester.pump();
+
+      final g = await tester.startGesture(tester.getCenter(find.text('Betreff 1')));
+      await tester.pump(const Duration(milliseconds: 600));
+      await g.moveBy(const Offset(0, 40));
+      await tester.pump();
+      // Ablagefläche zeigt nur andere Ordner desselben Kontos
+      expect(find.byKey(const ValueKey('mail-drop-panel')), findsOneWidget);
+      expect(find.byKey(const ValueKey('drop-Rechnungen')), findsOneWidget);
+      expect(find.byKey(const ValueKey('drop-Gesendet')), findsOneWidget);
+      expect(find.byKey(const ValueKey('drop-INBOX')), findsNothing);
+      expect(find.byKey(const ValueKey('drop-Fremd')), findsNothing);
+
+      await g.moveTo(tester.getCenter(find.byKey(const ValueKey('drop-Rechnungen'))));
+      await tester.pump();
+      await g.up();
+      await tester.pump();
+
+      expect(s.items.map((i) => i.uid), [2]);
+      expect(find.byKey(const ValueKey('mail-drop-panel')), findsNothing);
+      expect(find.textContaining('verschoben nach „Rechnungen“'), findsOneWidget);
+      await _drain(tester);
+    });
+
+    testWidgets('Handy: nur lange drücken wählt weiterhin aus, Wischen bleibt', (tester) async {
+      tester.view.physicalSize = const Size(420, 900);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      final m1 = _mail(1);
+      final s = setup([m1, _mail(2)]);
+      await tester.pumpWidget(_wrap(s, const HomeScreen()));
+      await tester.pump();
+
+      await tester.longPress(find.text('Betreff 1'));
+      await tester.pump();
+      expect(s.selection, {m1.key});
+      expect(s.items.length, 2);
+      expect(find.byType(Dismissible), findsNWidgets(2));
+
+      // Wischen funktioniert unverändert (schnelle Bewegung, kein Halten)
+      s.clearSelection();
+      await tester.pump();
+      await tester.fling(find.text('Betreff 2'), const Offset(-300, 0), 1500);
+      await tester.pumpAndSettle(const Duration(milliseconds: 100));
+      expect(s.items.map((i) => i.uid), [1]);
+      await _drain(tester);
+    });
+
+    testWidgets('Ablegen außerhalb eines Ordners bricht ab', (tester) async {
+      tester.view.physicalSize = const Size(420, 900);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      final s = setup([_mail(1), _mail(2)]);
+      await tester.pumpWidget(_wrap(s, const HomeScreen()));
+      await tester.pump();
+
+      final g = await tester.startGesture(tester.getCenter(find.text('Betreff 1')));
+      await tester.pump(const Duration(milliseconds: 600));
+      await g.moveBy(const Offset(0, 60));
+      await tester.pump();
+      await g.up();
+      await tester.pump(const Duration(milliseconds: 400));
+      expect(s.items.length, 2);
+      expect(s.selection, isEmpty);
+      expect(find.byKey(const ValueKey('mail-drop-panel')), findsNothing);
+      await _drain(tester);
+    });
+
+    testWidgets('PC: mit der Maus auf einen Ordner der Ordnerleiste ziehen', (tester) async {
+      tester.view.physicalSize = const Size(1400, 900);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      final s = setup([_mail(1), _mail(2)]);
+      await tester.pumpWidget(_wrap(s, const HomeScreen()));
+      await tester.pump();
+
+      // Konto in der Ordnerleiste aufklappen
+      await tester.tap(find.text('Test Konto'));
+      await tester.pumpAndSettle();
+
+      // Kurzer Klick öffnet die Mail wie bisher
+      await tester.tap(find.text('Betreff 2'), kind: PointerDeviceKind.mouse);
+      await tester.pump();
+      expect(s.openItem?.uid, 2);
+
+      final g = await tester.startGesture(tester.getCenter(find.text('Betreff 1').first),
+          kind: PointerDeviceKind.mouse);
+      await tester.pump(const Duration(milliseconds: 300));
+      await g.moveBy(const Offset(-40, 0));
+      await tester.pump();
+      await g.moveTo(tester.getCenter(find.byKey(const ValueKey('folder-a1-Rechnungen'))));
+      await tester.pump();
+      await g.up();
+      await tester.pump();
+
+      expect(s.items.map((i) => i.uid), [2]);
+      expect(find.textContaining('verschoben nach „Rechnungen“'), findsOneWidget);
+      await _drain(tester);
+    });
+
+    test('nur Ordner desselben Kontos, nicht der eigene', () {
+      final d = MailDrag([_mail(1)]);
+      expect(d.canDropOn('a1', _folders[1]), isTrue);
+      expect(d.canDropOn('a1', _folders[0]), isFalse); // eigener Ordner (INBOX)
+      expect(d.canDropOn('b2', _folders[1]), isFalse); // anderes Konto
+      expect(
+          d.canDropOn('a1', const FolderInfo(path: 'X', name: 'X', role: 'other', selectable: false, depth: 0)),
+          isFalse);
     });
   });
 
