@@ -10,6 +10,7 @@ import 'app_state.dart';
 import 'calendar/calendar_models.dart';
 import 'calendar/calendar_service.dart';
 import 'local_mail.dart';
+import 'mail_window.dart';
 import 'screens/calendars_screen.dart';
 import 'screens/compose_screen.dart';
 import 'screens/ics_import.dart';
@@ -178,7 +179,10 @@ class ExternalOpen {
         final r = requestFromAndroid(Map<Object?, Object?>.from(call.arguments as Map));
         if (r != null) await handle(s, r);
       } else if (call.method == 'args' && call.arguments is List) {
-        for (final r in await requestsFromArgs([for (final a in call.arguments as List) '$a'])) {
+        final list = [for (final a in call.arguments as List) '$a'];
+        // Auftrag aus einem Mail-Fenster (Antworten, Löschen …)
+        if (MailWindows.handleCommand(s, list)) return null;
+        for (final r in await requestsFromArgs(list)) {
           await handle(s, r);
         }
       }

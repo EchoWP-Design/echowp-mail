@@ -22,7 +22,7 @@ Future<void> main(List<String> args) async {
   await initializeDateFormatting('de_DE');
   Intl.defaultLocale = 'de_DE';
   // Zusatzfenster mit einer einzelnen Mail (Windows, Doppelklick): nur die Anzeige, kein Konto
-  final mailWindow = await MailWindows.currentArgs();
+  final mailWindow = await MailWindows.fromStartArgs(args);
   if (mailWindow != null) {
     runApp(MailWindowApp(args: mailWindow));
     return;
@@ -37,8 +37,6 @@ Future<void> main(List<String> args) async {
   // Antippen einer Benachrichtigung / „Antworten“, während die App läuft
   Notifier.taps.listen(state.handleNotification);
   await state.load();
-  // Aufträge aus Mail-Fenstern (Antworten, Löschen …) annehmen
-  await MailWindows.initMain(state);
   // „Löschen“/„Als gelesen“ aus Benachrichtigungen: erledigt ein anderes Isolat (App lief im
   // Hintergrund), wird die Liste sofort angepasst; Liegengebliebenes wird jetzt nachgeholt.
   PendingActions.listen(state.notifyActionDone);

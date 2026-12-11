@@ -1,10 +1,16 @@
+import 'dart:convert';
+
+import 'package:echowp_mail/app_state.dart';
 import 'package:echowp_mail/mail_service.dart';
 import 'package:echowp_mail/mail_window.dart';
 import 'package:echowp_mail/models.dart';
 import 'package:echowp_mail/screens/mail_window_screen.dart';
 import 'package:enough_mail/enough_mail.dart' as em;
 import 'package:flutter/material.dart';
+import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:provider/provider.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:intl/date_symbol_data_local.dart';
 
 MailDetail _detail() {
@@ -53,8 +59,9 @@ void main() {
     });
 
     testWidgets('Fenster zeigt die Mail, Aktionen gehen ans Hauptfenster', (t) async {
-      final calls = <(String, String, Map<String, dynamic>)>[];
-      final args = MailWindowArgs.fromDetail(_detail(), ThemeMode.light).withWindow('w1');
+      final calls = <(String, MailWindowArgs, Map<String, dynamic>)>[];
+      var closed = 0;
+      final args = MailWindowArgs.fromDetail(_detail(), ThemeMode.light);
       await t.pumpWidget(MaterialApp(
         home: MailWindowScreen(
           args: args,
@@ -62,6 +69,7 @@ void main() {
             calls.add((m, w, extra));
             return true;
           },
+          onClose: () => closed++,
         ),
       ));
       await t.pumpAndSettle();
@@ -71,7 +79,39 @@ void main() {
       await t.tap(find.byTooltip('Löschen'));
       await t.pump();
       expect(calls.map((c) => c.$1), ['reply', 'delete']);
-      expect(calls.every((c) => c.$2 == 'w1'), isTrue);
+      expect(calls.every((c) => c.$2.uid == 7), isTrue);
+      // nach dem Löschen schließt das Fenster, nach Antworten nicht
+      expect(closed, 1);
+    });
+
+    test('Auftrag ans Hauptfenster ohne Mailtext, erkennbar an der Kennung', () {
+      final a = MailWindowArgs.fromDetail(_detail(), ThemeMode.light);
+      final m = a.toMap(withRaw: false);
+      expect(m.containsKey('raw'), isFalse);
+      final back = MailWindowArgs.decodeMap(m)!;
+      expect(back.item.key, 'a1|INBOX|7');
+      expect(mailWindowCommand, startsWith('echowp-'));
+    });
+
+    testWidgets('Hauptfenster erledigt „Löschen“ aus dem Mail-Fenster', (t) async {
+      SharedPreferences.setMockInitialValues({});
+      FlutterSecureStorage.setMockInitialValues({});
+      final d = _detail();
+      final s = AppState()
+        ..accounts = [EchoAccount(id: 'a1', name: 'K', email: 'k@example.de', imapHost: 'i', smtpHost: 's', color: 0)]
+        ..items = [d.item];
+      await t.pumpWidget(ChangeNotifierProvider.value(
+          value: s, child: MaterialApp(scaffoldMessengerKey: s.messengerKey, home: const Scaffold())));
+      final a = MailWindowArgs.fromDetail(d, ThemeMode.light);
+      expect(MailWindows.handleCommand(s, ['mailto:x@example.de']), isFalse);
+      expect(MailWindows.handleCommand(s, ['${mailWindowCommand}delete', jsonEncode(a.toMap(withRaw: false))]), isTrue);
+      await t.pump();
+      expect(s.items, isEmpty);
+      for (var i = 0; i < 8; i++) {
+        await t.pump(const Duration(seconds: 1));
+      }
+      await t.pumpWidget(const SizedBox());
+      await t.pump(const Duration(seconds: 5));
     });
   });
 }

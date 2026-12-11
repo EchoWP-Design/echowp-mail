@@ -505,32 +505,6 @@ def win_window_cpp(t: str) -> str:
 patch(root / "windows/runner/flutter_window.h", win_window_h)
 patch(root / "windows/runner/flutter_window.cpp", win_window_cpp)
 
-# ---------- Windows: Mail im eigenen Fenster (desktop_multi_window) ----------
-# Jedes Zusatzfenster hat eine eigene Flutter-Engine; dort müssen die Plugins (Dateien öffnen,
-# Links, Speichern-Dialog) ebenfalls angemeldet werden.
-def win_multi_window_cpp(t: str) -> str:
-    if "DesktopMultiWindowSetWindowCreatedCallback" in t:
-        return t
-    need(t, '#include "flutter/generated_plugin_registrant.h"', "flutter_window.cpp")
-    need(t, "RegisterPlugins(flutter_controller_->engine());", "flutter_window.cpp")
-    t = t.replace(
-        '#include "flutter/generated_plugin_registrant.h"',
-        '#include "flutter/generated_plugin_registrant.h"\n#include "desktop_multi_window/desktop_multi_window_plugin.h"',
-        1,
-    )
-    return t.replace(
-        "RegisterPlugins(flutter_controller_->engine());",
-        "RegisterPlugins(flutter_controller_->engine());\n"
-        "  DesktopMultiWindowSetWindowCreatedCallback([](void* controller) {\n"
-        "    auto* view_controller = reinterpret_cast<flutter::FlutterViewController*>(controller);\n"
-        "    RegisterPlugins(view_controller->engine());\n"
-        "  });",
-        1,
-    )
-
-
-patch(root / "windows/runner/flutter_window.cpp", win_multi_window_cpp)
-
 # ---------- Windows: Rechtschreibprüfung (ISpellChecker) → Kanal "echowp/spell" ----------
 import shutil
 
@@ -581,8 +555,10 @@ patch(root / "windows/runner/flutter_window.cpp", win_spell_cpp)
 
 # ---------- Windows: Standard-Mail-Programm (ein Fenster; Links/Dateien an das laufende Programm) ----------
 SINGLE_INSTANCE = """
-  // EchoWP: Läuft das Programm schon, Link/Datei dorthin geben (Standard-Mail-Programm)
-  if (!command_line_arguments.empty()) {
+  // EchoWP: Läuft das Programm schon, Link/Datei dorthin geben (Standard-Mail-Programm).
+  // Ausnahme: "--mail-window <datei>" = eigenes Fenster für eine Mail (Doppelklick in der Liste).
+  const bool mail_window = !command_line_arguments.empty() && command_line_arguments[0] == "--mail-window";
+  if (!command_line_arguments.empty() && !mail_window) {
     HWND existing = ::FindWindowW(L"FLUTTER_RUNNER_WIN32_WINDOW", L"EchoWP-Mail");
     if (existing) {
       std::string joined;
@@ -610,7 +586,16 @@ def win_main_single(t: str) -> str:
         return t
     anchor = "project.set_dart_entrypoint_arguments(std::move(command_line_arguments));"
     need(t, anchor, "main.cpp")
-    return t.replace("  " + anchor, SINGLE_INSTANCE.lstrip("\n") + "\n  " + anchor, 1)
+    create = 'window.Create(L"EchoWP-Mail", origin, size)'
+    need(t, create, "main.cpp")
+    t = t.replace("  " + anchor, SINGLE_INSTANCE.lstrip("\n") + "\n  " + anchor, 1)
+    # Mail-Fenster: eigener Titel (das Hauptfenster wird über den Titel „EchoWP-Mail“ gefunden), kleiner
+    return t.replace(
+        create,
+        'window.Create(mail_window ? L"EchoWP-Mail \\u2013 Mail" : L"EchoWP-Mail", origin,\n'
+        "                     mail_window ? Win32Window::Size(960, 820) : size)",
+        1,
+    )
 
 
 OPEN_HANDLER = """  // EchoWP: zweiter Start mit Link/Datei → Kanal "echowp/open", Methode "args"
