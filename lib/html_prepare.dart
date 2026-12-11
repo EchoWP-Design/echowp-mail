@@ -22,21 +22,50 @@ const prepareAsyncFrom = 20000;
 const maxTableNesting = 2;
 
 /// Bereitet [html] im Hintergrund auf, bei kurzen Mails direkt.
-Future<PreparedHtml> prepareMailHtmlAsync(String html, {required bool loadImages}) {
+///
+/// [safe]: vereinfachte Fassung ohne Stilangaben, Farben, Größen und Tabellenlayout – für Mails,
+/// an deren HTML die Anzeige scheitert (Rückfallstufe in `MailHtmlView`).
+Future<PreparedHtml> prepareMailHtmlAsync(String html, {required bool loadImages, bool safe = false}) {
   if (html.length < prepareAsyncFrom) {
-    return SynchronousFuture(prepareMailHtml(html, loadImages: loadImages));
+    return SynchronousFuture(prepareMailHtml(html, loadImages: loadImages, safe: safe));
   }
-  return compute(_prepareIsolate, (html, loadImages));
+  return compute(_prepareIsolate, (html, loadImages, safe));
 }
 
-PreparedHtml _prepareIsolate((String, bool) a) => prepareMailHtml(a.$1, loadImages: a.$2);
+PreparedHtml _prepareIsolate((String, bool, bool) a) => prepareMailHtml(a.$1, loadImages: a.$2, safe: a.$3);
 
 final _remoteUrl = RegExp(r'^\s*(https?:)?//', caseSensitive: false);
 final _cssRemote = RegExp(r'''url\(\s*["']?\s*(https?:)?//[^)]*\)''', caseSensitive: false);
 final _displayNone = RegExp(r'(^|;)\s*display\s*:\s*none', caseSensitive: false);
 
+/// Farbangaben mit # in einem CSS-Wert bzw. Attribut.
+final _hexToken = RegExp(r"""#[^\s;,)!"']*""");
+final _validHex = RegExp(r'^#([0-9a-fA-F]{3,4}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})$');
+final _negFontSize = RegExp(r'font-size\s*:\s*-', caseSensitive: false);
+
+/// Attribute mit Farbwerten, die der HTML-Baustein auswertet.
+const _colorAttrs = ['color', 'bgcolor', 'bordercolor', 'text', 'link', 'vlink', 'alink'];
+
+/// Attribute, die in der vereinfachten Fassung entfallen.
+const _safeDrop = ['style', 'class', 'color', 'bgcolor', 'bordercolor', 'background', 'face', 'size', 'width',
+  'height', 'cellpadding', 'cellspacing', 'border', 'valign', 'dir', 'text', 'link', 'vlink', 'alink'];
+
+/// Enthält [v] eine Farbangabe, an der die Anzeige scheitert (z. B. `#`, `#zzz`, `# 333`)?
+/// Der HTML-Baustein wirft dann für die ganze Mail einen Fehler – es erschien nur ein rotes ❌.
+bool badColor(String v) => _hexToken.allMatches(v).any((m) => !_validHex.hasMatch(m.group(0)!));
+
+/// Entfernt aus einem style-Attribut die Angaben, an denen die Anzeige scheitert
+/// (ungültige Farben, negative Schriftgröße). Liefert den Rest (evtl. leer).
+String sanitizeStyle(String style) {
+  if (!badColor(style) && !_negFontSize.hasMatch(style)) return style;
+  return style
+      .split(';')
+      .where((d) => d.trim().isNotEmpty && !badColor(d) && !_negFontSize.hasMatch(d))
+      .join(';');
+}
+
 /// Bereitet Mail-HTML für die Anzeige auf (läuft auch in einem Isolate).
-PreparedHtml prepareMailHtml(String html, {required bool loadImages}) {
+PreparedHtml prepareMailHtml(String html, {required bool loadImages, bool safe = false}) {
   final dom.Document doc;
   try {
     doc = html_parser.parse(html);
@@ -87,9 +116,36 @@ PreparedHtml prepareMailHtml(String html, {required bool loadImages}) {
     if (!loadImages) e.attributes['style'] = st.replaceAll(_cssRemote, 'none');
   }
 
-  _flattenTables(body);
+  // Angaben, an denen der HTML-Baustein scheitert, entfernen
+  for (final e in body.querySelectorAll('*')) {
+    final st = e.attributes['style'];
+    if (st != null) {
+      final clean = sanitizeStyle(st);
+      if (clean.trim().isEmpty) {
+        e.attributes.remove('style');
+      } else if (clean != st) {
+        e.attributes['style'] = clean;
+      }
+    }
+    for (final a in _colorAttrs) {
+      final v = e.attributes[a];
+      if (v != null && (v.trim().isEmpty || badColor(v))) e.attributes.remove(a);
+    }
+  }
 
-  final bg = body.attributes['bgcolor'];
+  if (safe) {
+    for (final e in body.querySelectorAll('*')) {
+      for (final a in _safeDrop) {
+        if (e.localName == 'img' && (a == 'width' || a == 'height')) continue;
+        e.attributes.remove(a);
+      }
+    }
+  }
+
+  _flattenTables(body, safe ? 0 : maxTableNesting);
+
+  var bg = safe ? null : body.attributes['bgcolor'];
+  if (bg != null && (bg.trim().isEmpty || badColor(bg) || bg.contains(RegExp(r"""[<>"'&;]""")))) bg = null;
   final out = body.innerHtml;
   return PreparedHtml(bg == null ? out : '<div style="background-color:$bg">$out</div>', hasRemote);
 }
@@ -106,15 +162,15 @@ void _removeComments(dom.Node n) {
 
 /// Wandelt Tabellen mit zu vielen eingebetteten Tabellen-Ebenen in Blöcke um.
 /// Gibt die Tabellen-Tiefe des Teilbaums zurück (nach dem Umwandeln).
-int _flattenTables(dom.Element e) {
+int _flattenTables(dom.Element e, int max) {
   var inner = 0;
   for (final c in e.children.toList()) {
-    final d = _flattenTables(c);
+    final d = _flattenTables(c, max);
     if (d > inner) inner = d;
   }
   if (e.localName != 'table') return inner;
   final depth = inner + 1;
-  if (depth <= maxTableNesting) return depth;
+  if (depth <= max) return depth;
   _tableToBlocks(e);
   return inner;
 }

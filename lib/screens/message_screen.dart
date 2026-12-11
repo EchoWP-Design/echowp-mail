@@ -3,7 +3,6 @@ import 'dart:io';
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
-import 'package:flutter_widget_from_html_core/flutter_widget_from_html_core.dart';
 import 'package:intl/intl.dart';
 import 'package:provider/provider.dart';
 import 'package:url_launcher/url_launcher.dart';
@@ -14,7 +13,9 @@ import '../calendar/calendar_models.dart';
 import '../calendar/invites.dart';
 import '../external_open.dart';
 import '../html_prepare.dart';
+import '../widgets/mail_html_view.dart';
 import '../mail_service.dart';
+import '../mail_window.dart';
 import '../models.dart';
 import '../pgp.dart';
 import '../security_check.dart';
@@ -515,6 +516,13 @@ class _MessageViewState extends State<MessageView> {
               tooltip: 'Weiterleiten',
               icon: const Icon(Icons.forward),
               onPressed: () => _compose(ComposeMode.forward)),
+          if (widget.embedded && MediaQuery.sizeOf(context).width >= 700)
+            IconButton(
+              key: const ValueKey('msg-separate'),
+              tooltip: Platform.isWindows ? 'In eigenem Fenster öffnen (Doppelklick)' : 'Vollbild',
+              icon: Icon(Platform.isWindows ? Icons.open_in_new : Icons.fullscreen),
+              onPressed: () => MailWindows.openSeparately(context, s, item),
+            ),
           const Spacer(),
           IconButton(
             tooltip: 'Archivieren',
@@ -553,6 +561,8 @@ class _MessageViewState extends State<MessageView> {
                   _close();
                 case 'html':
                   setState(() => _showHtml = !_showHtml);
+                case 'separate':
+                  await MailWindows.openSeparately(context, s, item);
                 case 'tags':
                   await _editTags(s, item);
                 case 'event':
@@ -582,6 +592,10 @@ class _MessageViewState extends State<MessageView> {
               const PopupMenuItem(value: 'tags', child: Text('Tags …')),
               const PopupMenuItem(value: 'event', child: Text('Als Termin anlegen …')),
               PopupMenuItem(value: 'html', child: Text(_showHtml ? 'Als Text anzeigen' : 'Als HTML anzeigen')),
+              if (widget.embedded)
+                PopupMenuItem(
+                    value: 'separate',
+                    child: Text(Platform.isWindows ? 'In eigenem Fenster öffnen' : 'Im Vollbild öffnen')),
             ],
           ),
         ]),
@@ -701,20 +715,13 @@ class _MessageViewState extends State<MessageView> {
                     padding: EdgeInsets.symmetric(vertical: 24),
                     child: LinearProgressIndicator(),
                   )
-                : RepaintBoundary(
-                    child: Container(
-                      color: Colors.white,
-                      padding: const EdgeInsets.all(8),
-                      child: DefaultTextStyle(
-                        style: const TextStyle(color: Colors.black87, fontSize: 15),
-                        child: HtmlWidget(
-                          _prep!.html,
-                          key: ObjectKey(_prep),
-                          textStyle: const TextStyle(color: Colors.black87, fontSize: 15),
-                          onTapUrl: _openLink,
-                        ),
-                      ),
-                    ),
+                : MailHtmlView(
+                    key: ObjectKey(_prep),
+                    prepared: _prep!,
+                    source: d.html!,
+                    loadImages: _loadImages,
+                    fallbackText: d.text,
+                    onTapUrl: _openLink,
                   )
           else
             Text(d.text, style: theme.textTheme.bodyLarge),

@@ -10,8 +10,10 @@ import 'app_state.dart';
 import 'external_open.dart';
 import 'file_drop.dart';
 import 'keyboard.dart';
+import 'mail_window.dart';
 import 'notifications.dart';
 import 'screens/home_screen.dart';
+import 'screens/mail_window_screen.dart';
 import 'theme.dart';
 import 'widgets/update_ticker.dart';
 
@@ -19,6 +21,12 @@ Future<void> main(List<String> args) async {
   WidgetsFlutterBinding.ensureInitialized();
   await initializeDateFormatting('de_DE');
   Intl.defaultLocale = 'de_DE';
+  // Zusatzfenster mit einer einzelnen Mail (Windows, Doppelklick): nur die Anzeige, kein Konto
+  final mailWindow = await MailWindows.currentArgs();
+  if (mailWindow != null) {
+    runApp(MailWindowApp(args: mailWindow));
+    return;
+  }
   await Notifier.init();
   // Dateien per Drag & Drop (nur Windows-Fenster meldet sie)
   if (Platform.isWindows) FileDrop.init();
@@ -29,6 +37,8 @@ Future<void> main(List<String> args) async {
   // Antippen einer Benachrichtigung / „Antworten“, während die App läuft
   Notifier.taps.listen(state.handleNotification);
   await state.load();
+  // Aufträge aus Mail-Fenstern (Antworten, Löschen …) annehmen
+  await MailWindows.initMain(state);
   // „Löschen“/„Als gelesen“ aus Benachrichtigungen: erledigt ein anderes Isolat (App lief im
   // Hintergrund), wird die Liste sofort angepasst; Liegengebliebenes wird jetzt nachgeholt.
   PendingActions.listen(state.notifyActionDone);
