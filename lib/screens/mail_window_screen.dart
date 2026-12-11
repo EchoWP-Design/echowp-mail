@@ -39,9 +39,12 @@ class MailWindowScreen extends StatefulWidget {
   final MailWindowArgs args;
 
   /// Austauschbar für Tests: Auftrag an das Hauptfenster.
-  final Future<bool> Function(String method, String window, [Map<String, dynamic> extra])? sendToMain;
+  final Future<bool> Function(String method, MailWindowArgs args, [Map<String, dynamic> extra])? sendToMain;
 
-  const MailWindowScreen({super.key, required this.args, this.sendToMain});
+  /// Austauschbar für Tests: Fenster schließen.
+  final VoidCallback? onClose;
+
+  const MailWindowScreen({super.key, required this.args, this.sendToMain, this.onClose});
 
   @override
   State<MailWindowScreen> createState() => _MailWindowScreenState();
@@ -65,6 +68,10 @@ class _MailWindowScreenState extends State<MailWindowScreen> {
     }
     _detail = d;
     HardwareKeyboard.instance.addHandler(_key);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      final subj = widget.args.subject.trim();
+      MailWindows.placeOwnWindow('${subj.isEmpty ? '(kein Betreff)' : subj} – EchoWP-Mail');
+    });
   }
 
   @override
@@ -76,21 +83,25 @@ class _MailWindowScreenState extends State<MailWindowScreen> {
   bool _key(KeyEvent e) {
     if (e is! KeyDownEvent) return false;
     if (e.logicalKey == LogicalKeyboardKey.escape) {
-      _send('close');
+      _close();
       return true;
     }
     return false;
   }
 
   Future<bool> _send(String method, [Map<String, dynamic> extra = const {}]) =>
-      (widget.sendToMain ?? MailWindows.send)(method, widget.args.window, extra);
+      (widget.sendToMain ?? MailWindows.send)(method, widget.args, extra);
+
+  void _close() => (widget.onClose ?? MailWindows.closeOwnWindow)();
 
   Future<void> _action(String method) async {
     final ok = await _send(method);
-    if (!ok && mounted) {
-      ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('Das Hauptfenster von EchoWP-Mail antwortet nicht.')));
+    if (!ok) {
+      _snack('Das Hauptfenster von EchoWP-Mail ist nicht geöffnet.');
+      return;
     }
+    // Archiviert/gelöscht: Fenster schließen („Rückgängig“ steht im Hauptfenster)
+    if (method == 'archive' || method == 'delete') _close();
   }
 
   PreparedHtml? _prepared(MailDetail d) {
@@ -167,7 +178,7 @@ class _MailWindowScreenState extends State<MailWindowScreen> {
               IconButton(
                   tooltip: 'Archivieren', icon: const Icon(Icons.archive_outlined), onPressed: () => _action('archive')),
               IconButton(tooltip: 'Löschen', icon: const Icon(Icons.delete_outline), onPressed: () => _action('delete')),
-              IconButton(tooltip: 'Fenster schließen (Esc)', icon: const Icon(Icons.close), onPressed: () => _send('close')),
+              IconButton(tooltip: 'Fenster schließen (Esc)', icon: const Icon(Icons.close), onPressed: _close),
             ]),
           ),
         ),

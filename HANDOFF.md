@@ -1,3 +1,15 @@
+# Übergabe – 2026-12-11 (später)
+
+## 6.6.6 (Zweig `fix/mail-fenster-absturz`)
+- Jan: Doppelklick unter 6.6.5 → Fenster erscheint kurz, dann schließt sich das ganze Programm. desktop_multi_window (eigene Engine im selben Prozess, Sub-Engine mit `RunOnSeparateThread`, Plugins doppelt registriert) ließ den Prozess abstürzen; genaue native Ursache am PC nicht prüfbar.
+- Umbau: Mail-Fenster = zweiter Programmstart `EchoWP-Mail.exe --mail-window <json-datei>` (Datei in %TEMP%\EchoWP-Mail\fenster, wird gelesen und gelöscht). `main.cpp` (patch_platforms.py): bei `--mail-window` keine Weitergabe an das laufende Programm, eigener Titel „EchoWP-Mail – Mail“, 960×820. Dart setzt Titel = Betreff und legt das Fenster über das Hauptfenster.
+- Aufträge (Antworten, Weiterleiten, Archivieren, Löschen, mailto) per WM_COPYDATA (0xEC40, wie Standard-Mail-Programm) mit Kennung `echowp-mailwindow:<methode>` + JSON → `ExternalOpen` → `MailWindows.handleCommand`.
+- desktop_multi_window entfernt.
+
+## Offen / nächster Schritt
+1. native-check abwarten, Jan testet Doppelklick, Antworten und Löschen aus dem Fenster
+2. Nach Jans Okay mergen → Release 6.6.6
+
 # Übergabe – 2026-12-11
 
 ## 6.6.5 (Zweig `fix/html-anzeige-mail-fenster`)

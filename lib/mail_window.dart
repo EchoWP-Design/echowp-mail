@@ -3,11 +3,11 @@ import 'dart:convert';
 import 'dart:ffi';
 import 'dart:io';
 
-import 'package:desktop_multi_window/desktop_multi_window.dart';
+import 'package:clock/clock.dart';
 import 'package:enough_mail/enough_mail.dart' as em;
 import 'package:ffi/ffi.dart';
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
+import 'package:path_provider/path_provider.dart';
 import 'package:win32/win32.dart';
 
 import 'app_state.dart';
@@ -19,33 +19,26 @@ import 'screens/message_screen.dart';
 /// Höchster Abstand zweier Klicks, die als Doppelklick zählen (Windows-Standard).
 const doubleClickTime = Duration(milliseconds: 500);
 
+/// Erstes Startargument eines Mail-Fensters (zweiter Programmstart, siehe `tool/patch_platforms.py`).
+const mailWindowFlag = '--mail-window';
+
+/// Kennung der Aufträge aus einem Mail-Fenster an das Hauptfenster (über WM_COPYDATA wie beim
+/// Standard-Mail-Programm, Kanal „echowp/open“, Methode „args“).
+const mailWindowCommand = 'echowp-mailwindow:';
+
 /// Mail in einem eigenen Fenster (Doppelklick in der Liste).
 ///
-/// - Windows: eigenes Programmfenster (Paket desktop_multi_window, je Fenster eine eigene
-///   Flutter-Engine). Das Fenster bekommt die Mail als Text (MIME) und zeigt sie an; Antworten,
-///   Weiterleiten, Archivieren und Löschen erledigt das Hauptfenster (Kanal „echowp/mailwindow“).
+/// - Windows: eigener, abgeschotteter Programmstart (`EchoWP-Mail.exe --mail-window <datei>`).
+///   6.6.5 öffnete das Fenster im selben Prozess (desktop_multi_window) – ein Fehler dort beendete
+///   das ganze Programm. Jetzt kann ein Problem im Mail-Fenster das Hauptfenster nicht mehr
+///   mitreißen. Die Mail geht als Datei (MIME-Text) hinüber; Antworten, Weiterleiten, Archivieren
+///   und Löschen erledigt das Hauptfenster.
 /// - Android (und wenn das Fenster nicht aufgeht): Vollbildansicht der Mail.
 class MailWindows {
-  static const channel = WindowMethodChannel('echowp/mailwindow', mode: ChannelMode.unidirectional);
-
-  /// Fensterklasse der Zusatzfenster (desktop_multi_window) bzw. des Hauptfensters (Flutter-Vorlage).
-  static const subWindowClass = 'FLUTTER_MULTI_WINDOW_WIN32_WINDOW';
   static const mainWindowClass = 'FLUTTER_RUNNER_WIN32_WINDOW';
+  static const mainWindowTitle = 'EchoWP-Mail';
 
   static bool get supported => Platform.isWindows;
-
-  /// Geöffnete Mails je Fenster (Fenster-ID → Mail, Fenster-Handle).
-  static final Map<String, (MailItem, int)> _open = {};
-  static AppState? _state;
-
-  /// Im Hauptfenster: Aufträge der Mail-Fenster annehmen.
-  static Future<void> initMain(AppState s) async {
-    if (!supported) return;
-    _state = s;
-    try {
-      await channel.setMethodCallHandler(_handle);
-    } catch (_) {}
-  }
 
   /// Öffnet [item] getrennt: unter Windows im eigenen Fenster, sonst (oder wenn das scheitert)
   /// als Vollbildansicht im Hauptfenster.
@@ -59,132 +52,84 @@ class MailWindows {
     await Navigator.push(context, MaterialPageRoute(builder: (_) => MessageScreen(item: item)));
   }
 
+  static Future<Directory> _dir() async {
+    final tmp = await getTemporaryDirectory();
+    return Directory('${tmp.path}\\EchoWP-Mail\\fenster');
+  }
+
   static Future<bool> _openWindow(AppState s, MailItem item) async {
     final d = await s.loadDetail(item);
     // Verschlüsselte Mails bleiben im Hauptfenster (Schlüssel und Passwort liegen nur dort)
     if (d.pgp.isEncrypted) return false;
     final args = MailWindowArgs.fromDetail(d, s.settings.themeMode);
-    final c = await WindowController.create(WindowConfiguration(arguments: args.encode(), hiddenAtLaunch: true));
-    final hwnd = _findNewWindow();
-    if (hwnd != 0) _placeWindow(hwnd, '${d.subject.isEmpty ? '(kein Betreff)' : d.subject} – EchoWP-Mail');
-    _open[c.windowId] = (item, hwnd);
-    await c.show();
-    if (hwnd != 0) SetForegroundWindow(hwnd);
+    final dir = await _dir();
+    await dir.create(recursive: true);
+    _cleanup(dir);
+    final f = File('${dir.path}\\${clock.now().microsecondsSinceEpoch}.json');
+    await f.writeAsString(args.encode(), flush: true);
+    await Process.start(Platform.resolvedExecutable, [mailWindowFlag, f.path], mode: ProcessStartMode.detached);
     return true;
   }
 
-  static Future<dynamic> _handle(MethodCall call) async {
-    final s = _state;
-    final args = call.arguments is Map ? Map<String, dynamic>.from(call.arguments as Map) : const <String, dynamic>{};
-    final id = args['window'] as String? ?? '';
-    final entry = _open[id];
-    if (s == null) return false;
-    switch (call.method) {
-      case 'close':
-        _close(id);
-        return true;
+  static void _cleanup(Directory dir) {
+    try {
+      final limit = clock.now().subtract(const Duration(hours: 1));
+      for (final e in dir.listSync()) {
+        if (e.statSync().modified.isBefore(limit)) e.deleteSync();
+      }
+    } catch (_) {}
+  }
+
+  // ---------- im Hauptfenster ----------
+
+  /// Ist [args] ein Auftrag aus einem Mail-Fenster? Dann wird er erledigt (true).
+  static bool handleCommand(AppState s, List<String> args) {
+    if (args.isEmpty || !args.first.startsWith(mailWindowCommand)) return false;
+    final method = args.first.substring(mailWindowCommand.length);
+    Map<String, dynamic> m;
+    try {
+      m = jsonDecode(args.length > 1 ? args[1] : '{}') as Map<String, dynamic>;
+    } catch (_) {
+      return true;
+    }
+    _run(s, method, m);
+    return true;
+  }
+
+  static Future<void> _run(AppState s, String method, Map<String, dynamic> m) async {
+    final a = MailWindowArgs.decodeMap(m);
+    if (a == null) return;
+    final key = '${a.accountId}|${a.folderPath}|${a.uid}';
+    final item = s.items.where((i) => i.key == key).firstOrNull ?? a.item;
+    switch (method) {
       case 'mailto':
         _toFront();
         s.navigatorKey.currentState?.push(MaterialPageRoute(
-            builder: (_) => ComposeScreen(accountId: entry?.$1.accountId, initialTo: args['to'] as String?)));
-        return true;
-    }
-    if (entry == null) return false;
-    final item = entry.$1;
-    switch (call.method) {
+            builder: (_) => ComposeScreen(accountId: item.accountId, initialTo: m['to'] as String?)));
       case 'reply':
       case 'replyAll':
       case 'forward':
-        final mode = switch (call.method) {
+        final mode = switch (method) {
           'reply' => ComposeMode.reply,
           'replyAll' => ComposeMode.replyAll,
           _ => ComposeMode.forward,
         };
-        final d = await s.loadDetail(item, markSeen: false);
         _toFront();
-        s.navigatorKey.currentState?.push(MaterialPageRoute(builder: (_) => ComposeScreen(mode: mode, original: d)));
-        return true;
+        try {
+          final d = await s.loadDetail(item, markSeen: false);
+          s.navigatorKey.currentState?.push(MaterialPageRoute(builder: (_) => ComposeScreen(mode: mode, original: d)));
+        } catch (e) {
+          s.toast('Mail konnte nicht geladen werden: ${AppState.errText(e)}');
+        }
       case 'archive':
       case 'delete':
-        s.removeWithUndo([item], call.method == 'archive' ? SwipeAction.archive : SwipeAction.delete);
-        _close(id);
-        return true;
+        s.removeWithUndo([item], method == 'archive' ? SwipeAction.archive : SwipeAction.delete);
     }
-    return false;
-  }
-
-  static void _close(String id) {
-    final e = _open.remove(id);
-    if (e != null && e.$2 != 0) PostMessage(e.$2, WM_CLOSE, 0, 0);
-  }
-
-  // ---------- Windows-Fenster (Win32) ----------
-
-  static bool _ours(int hwnd) {
-    final pid = calloc<Uint32>();
-    try {
-      GetWindowThreadProcessId(hwnd, pid);
-      return pid.value == GetCurrentProcessId();
-    } finally {
-      calloc.free(pid);
-    }
-  }
-
-  static int _find(String cls, String? title, {bool hiddenOnly = false}) {
-    final c = cls.toNativeUtf16();
-    final t = title?.toNativeUtf16();
-    try {
-      var h = 0;
-      while (true) {
-        h = FindWindowEx(0, h, c, t ?? nullptr);
-        if (h == 0) return 0;
-        if (_ours(h) && (!hiddenOnly || IsWindowVisible(h) == 0)) return h;
-      }
-    } finally {
-      calloc.free(c);
-      if (t != null) calloc.free(t);
-    }
-  }
-
-  /// Das eben angelegte (noch unsichtbare, titellose) Mail-Fenster.
-  static int _findNewWindow() => _find(subWindowClass, '', hiddenOnly: true);
-
-  static int _mainWindow() => _find(mainWindowClass, null);
-
-  /// Titel setzen und das Fenster leicht versetzt über das Hauptfenster legen.
-  static void _placeWindow(int hwnd, String title) {
-    final t = title.toNativeUtf16();
-    SetWindowText(hwnd, t);
-    calloc.free(t);
-    final main = _mainWindow();
-    final dpi = main != 0 ? GetDpiForWindow(main) : 96;
-    final scale = dpi <= 0 ? 1.0 : dpi / 96;
-    var w = (960 * scale).round();
-    var h = (820 * scale).round();
-    var x = (80 * scale).round();
-    var y = (60 * scale).round();
-    if (main != 0) {
-      final r = calloc<RECT>();
-      try {
-        if (GetWindowRect(main, r) != 0) {
-          final mw = r.ref.right - r.ref.left;
-          final mh = r.ref.bottom - r.ref.top;
-          if (mw > 0 && mh > 0) {
-            w = w.clamp(400, mw);
-            h = h.clamp(300, mh);
-            x = r.ref.left + (mw - w) ~/ 2 + (24 * scale).round() * (_open.length % 5);
-            y = r.ref.top + (mh - h) ~/ 2 + (24 * scale).round() * (_open.length % 5);
-          }
-        }
-      } finally {
-        calloc.free(r);
-      }
-    }
-    SetWindowPos(hwnd, 0, x, y, w, h, SWP_NOZORDER | SWP_NOACTIVATE);
   }
 
   static void _toFront() {
-    final main = _mainWindow();
+    if (!supported) return;
+    final main = _find(mainWindowClass, mainWindowTitle, ownProcess: true);
     if (main == 0) return;
     if (IsIconic(main) != 0) ShowWindow(main, SW_RESTORE);
     SetForegroundWindow(main);
@@ -192,33 +137,125 @@ class MailWindows {
 
   // ---------- im Mail-Fenster ----------
 
-  /// Argumente, wenn dieses Programm-Fenster ein Mail-Fenster ist (sonst null = Hauptfenster).
-  static Future<MailWindowArgs?> currentArgs() async {
-    if (!supported) return null;
+  /// Liest die Mail eines Mail-Fensters (Startargumente `--mail-window <datei>`), sonst null.
+  static Future<MailWindowArgs?> fromStartArgs(List<String> args) async {
+    if (!supported || args.length < 2 || args.first != mailWindowFlag) return null;
     try {
-      final c = await WindowController.fromCurrentEngine().timeout(const Duration(seconds: 3));
-      final a = MailWindowArgs.decode(c.arguments);
-      return a?.withWindow(c.windowId);
+      final f = File(args[1]);
+      final a = MailWindowArgs.decode(await f.readAsString());
+      try {
+        await f.delete();
+      } catch (_) {}
+      return a;
     } catch (_) {
       return null;
     }
   }
 
-  /// Auftrag aus dem Mail-Fenster an das Hauptfenster.
-  static Future<bool> send(String method, String window, [Map<String, dynamic> extra = const {}]) async {
+  /// Titel setzen und das Fenster über das Hauptfenster legen.
+  static void placeOwnWindow(String title) {
+    if (!supported) return;
+    final own = _find(mainWindowClass, null, ownProcess: true);
+    if (own == 0) return;
+    final t = title.toNativeUtf16();
+    SetWindowText(own, t);
+    calloc.free(t);
+    final main = _find(mainWindowClass, mainWindowTitle, ownProcess: false);
+    if (main == 0) return;
+    final r = calloc<RECT>();
+    final o = calloc<RECT>();
     try {
-      return await channel.invokeMethod<bool>(method, {'window': window, ...extra}) ?? false;
-    } catch (_) {
-      return false;
+      if (GetWindowRect(main, r) == 0 || GetWindowRect(own, o) == 0) return;
+      final mw = r.ref.right - r.ref.left, mh = r.ref.bottom - r.ref.top;
+      final w = (o.ref.right - o.ref.left).clamp(400, mw < 400 ? 400 : mw);
+      final h = (o.ref.bottom - o.ref.top).clamp(300, mh < 300 ? 300 : mh);
+      SetWindowPos(own, 0, r.ref.left + (mw - w) ~/ 2, r.ref.top + (mh - h) ~/ 2, w, h, SWP_NOZORDER);
+    } finally {
+      calloc.free(r);
+      calloc.free(o);
     }
   }
+
+  /// Schließt das eigene Mail-Fenster (beendet diesen Programmstart).
+  static void closeOwnWindow() {
+    if (!supported) return;
+    final own = _find(mainWindowClass, null, ownProcess: true);
+    if (own != 0) PostMessage(own, WM_CLOSE, 0, 0);
+  }
+
+  /// Auftrag aus dem Mail-Fenster an das Hauptfenster (false: Hauptfenster nicht gefunden).
+  static Future<bool> send(String method, MailWindowArgs a, [Map<String, dynamic> extra = const {}]) async {
+    if (!supported) return false;
+    final main = _find(mainWindowClass, mainWindowTitle, ownProcess: false);
+    if (main == 0) return false;
+    // Hauptfenster darf sich nach vorn holen (Antworten öffnet dort den Editor)
+    AllowSetForegroundWindow(0xFFFFFFFF);
+    final text = '$mailWindowCommand$method\n${jsonEncode({...a.toMap(withRaw: false), ...extra})}\n';
+    final bytes = utf8.encode(text);
+    final data = calloc<Uint8>(bytes.length);
+    final cds = calloc<_CopyData>();
+    final result = calloc<IntPtr>();
+    try {
+      data.asTypedList(bytes.length).setAll(0, bytes);
+      cds.ref
+        ..dwData = 0xEC40
+        ..cbData = bytes.length
+        ..lpData = data.cast();
+      final ok = SendMessageTimeout(main, _wmCopyData, 0, cds.address, SMTO_ABORTIFHUNG, 5000, result.cast());
+      return ok != 0;
+    } finally {
+      calloc.free(data);
+      calloc.free(cds);
+      calloc.free(result);
+    }
+  }
+
+  // ---------- Win32 ----------
+
+  static const _wmCopyData = 0x004A;
+
+  static int _pidOf(int hwnd) {
+    final pid = calloc<Uint32>();
+    try {
+      GetWindowThreadProcessId(hwnd, pid);
+      return pid.value;
+    } finally {
+      calloc.free(pid);
+    }
+  }
+
+  /// Fenster der Klasse [cls] (und mit Titel [title]) im eigenen bzw. einem anderen Prozess.
+  static int _find(String cls, String? title, {required bool ownProcess}) {
+    final c = cls.toNativeUtf16();
+    final t = title?.toNativeUtf16();
+    final me = GetCurrentProcessId();
+    try {
+      var h = 0;
+      while (true) {
+        h = FindWindowEx(0, h, c, t ?? nullptr);
+        if (h == 0) return 0;
+        if ((_pidOf(h) == me) == ownProcess) return h;
+      }
+    } finally {
+      calloc.free(c);
+      if (t != null) calloc.free(t);
+    }
+  }
+}
+
+/// COPYDATASTRUCT (WM_COPYDATA).
+final class _CopyData extends Struct {
+  @IntPtr()
+  external int dwData;
+  @Uint32()
+  external int cbData;
+  external Pointer<Void> lpData;
 }
 
 /// Was ein Mail-Fenster zum Anzeigen braucht.
 class MailWindowArgs {
   static const type = 'echowp-mail';
 
-  final String window;
   final String accountId;
   final String folderPath;
   final int uid;
@@ -230,7 +267,6 @@ class MailWindowArgs {
   final ThemeMode theme;
 
   const MailWindowArgs({
-    this.window = '',
     required this.accountId,
     required this.folderPath,
     required this.uid,
@@ -254,19 +290,9 @@ class MailWindowArgs {
         theme: theme,
       );
 
-  MailWindowArgs withWindow(String id) => MailWindowArgs(
-      window: id,
-      accountId: accountId,
-      folderPath: folderPath,
-      uid: uid,
-      subject: subject,
-      fromName: fromName,
-      fromEmail: fromEmail,
-      date: date,
-      raw: raw,
-      theme: theme);
+  String encode() => jsonEncode(toMap());
 
-  String encode() => jsonEncode({
+  Map<String, dynamic> toMap({bool withRaw = true}) => {
         'type': type,
         'accountId': accountId,
         'folderPath': folderPath,
@@ -275,14 +301,21 @@ class MailWindowArgs {
         'fromName': fromName,
         'fromEmail': fromEmail,
         'date': date.millisecondsSinceEpoch,
-        'raw': raw,
+        if (withRaw) 'raw': raw,
         'theme': theme.name,
-      });
+      };
 
   static MailWindowArgs? decode(String s) {
     if (!s.trimLeft().startsWith('{')) return null;
     try {
-      final m = jsonDecode(s) as Map<String, dynamic>;
+      return decodeMap(jsonDecode(s) as Map<String, dynamic>);
+    } catch (_) {
+      return null;
+    }
+  }
+
+  static MailWindowArgs? decodeMap(Map<String, dynamic> m) {
+    try {
       if (m['type'] != type) return null;
       return MailWindowArgs(
         accountId: m['accountId'] as String,
@@ -292,7 +325,7 @@ class MailWindowArgs {
         fromName: m['fromName'] as String? ?? '',
         fromEmail: m['fromEmail'] as String? ?? '',
         date: DateTime.fromMillisecondsSinceEpoch(m['date'] as int),
-        raw: m['raw'] as String,
+        raw: m['raw'] as String? ?? '',
         theme: ThemeMode.values.firstWhere((t) => t.name == m['theme'], orElse: () => ThemeMode.system),
       );
     } catch (_) {
