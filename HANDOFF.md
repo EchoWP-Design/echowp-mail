@@ -1,3 +1,15 @@
+# Übergabe – 2026-12-11
+
+## 6.6.5 (Zweig `fix/html-anzeige-mail-fenster`)
+- Jans Screenshot: UPS-PIN-Mail zeigte in EchoWP-Mail nur weißen Balken mit rotem ❌ (Betterbird zeigt Text). Ursache: fwfh wirft beim Aufbau für die ganze Mail, wenn eine Farbangabe ungültig ist (`color:#`, `#zzz`, `# 333`, auch `<font color>`); ❌ ist fwfh-Standard-onErrorBuilder. Fix in `html_prepare.dart` (`badColor`, `sanitizeStyle`, negative font-size) + `lib/widgets/mail_html_view.dart` mit Rückfallstufen (HTML → vereinfacht `safe: true` → Textfassung). Nicht ladbare Bilder (cid:) → „[Bild]“.
+- Doppelklick: `home_screen._tap` (zwei Klicks auf dieselbe Mail ≤ 500 ms, `clock` für Tests) → `MailWindows.openSeparately` (`lib/mail_window.dart`). Windows: desktop_multi_window 0.3.1, Mail als MIME-Text im Fenster-Argument, Anzeige `lib/screens/mail_window_screen.dart`; Aktionen per `WindowMethodChannel('echowp/mailwindow')` ans Hauptfenster; Titel/Größe/Position per Win32 (FindWindowEx Klasse `FLUTTER_MULTI_WINDOW_WIN32_WINDOW`). `patch_platforms.py` meldet Plugins für neue Fenster an. Android / Fehlschlag / PGP-verschlüsselt → Vollbild `MessageScreen`. In der Vorschau zusätzlich Knopf bzw. Menüpunkt.
+- Tests: `test/html_view_test.dart`, `test/mail_window_test.dart`, Doppelklick in widget_test; alle 219 grün.
+
+## Offen / nächster Schritt
+1. native-check abwarten (Windows-Build mit desktop_multi_window), Jan testet UPS-Mail und Doppelklick am PC
+2. Nach Jans Okay mergen → Release 6.6.5
+3. Idee: eingebettete Bilder (cid:) aus den MIME-Teilen als data:-URI anzeigen
+
 # Übergabe – 2026-12-08
 
 ## 6.6.4 (Zweig `feature/drag-drop-ordner`)

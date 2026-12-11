@@ -268,6 +268,36 @@ void main() {
       await _drain(tester);
     });
 
+    testWidgets('Doppelklick öffnet die Mail getrennt (hier: Vollbild), Einfachklick nur die Vorschau', (tester) async {
+      tester.view.physicalSize = const Size(1400, 900);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      final s = setup([_mail(1), _mail(2)]);
+      await tester.pumpWidget(_wrap(s, const HomeScreen()));
+      await tester.pump();
+
+      await tester.tap(find.text('Betreff 1').first, kind: PointerDeviceKind.mouse);
+      await tester.pump();
+      expect(s.openItem?.uid, 1);
+      expect(find.byType(MessageScreen), findsNothing);
+
+      // zweiter Klick nach langer Pause: kein Doppelklick
+      await tester.pump(const Duration(seconds: 1));
+      await tester.tap(find.text('Betreff 1').first, kind: PointerDeviceKind.mouse);
+      await tester.pump();
+      expect(find.byType(MessageScreen), findsNothing);
+
+      // Doppelklick
+      await tester.tap(find.text('Betreff 2').first, kind: PointerDeviceKind.mouse);
+      await tester.pump(const Duration(milliseconds: 120));
+      await tester.tap(find.text('Betreff 2').first, kind: PointerDeviceKind.mouse);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 400));
+      expect(find.byType(MessageScreen), findsOneWidget);
+      expect(s.openItem?.uid, 2);
+      await _drain(tester);
+    });
+
     test('nur Ordner desselben Kontos, nicht der eigene', () {
       final d = MailDrag([_mail(1)]);
       expect(d.canDropOn('a1', _folders[1]), isTrue);

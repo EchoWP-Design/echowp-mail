@@ -1,5 +1,6 @@
 import 'dart:math';
 
+import 'package:clock/clock.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
@@ -7,6 +8,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import '../app_state.dart';
 import '../file_drop.dart';
+import '../mail_window.dart';
 import '../models.dart';
 import '../tags.dart';
 import '../widgets/common.dart';
@@ -395,6 +397,24 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     }
   }
 
+  String? _lastTapKey;
+  DateTime? _lastTapAt;
+
+  /// Klick/Tipp auf eine Mail: einmal = in der Vorschau öffnen, doppelt = eigenes Fenster
+  /// (Windows) bzw. Vollbild (Android, Tablet/Querformat). Der erste Klick wirkt sofort.
+  void _tap(AppState s, MailItem item, bool wide) {
+    final now = clock.now();
+    final last = _lastTapAt;
+    final isDouble = _lastTapKey == item.key && last != null && now.difference(last) <= doubleClickTime;
+    _lastTapKey = item.key;
+    _lastTapAt = isDouble ? null : now;
+    if (isDouble) {
+      MailWindows.openSeparately(context, s, item);
+    } else {
+      _open(s, item, wide);
+    }
+  }
+
   void _open(AppState s, MailItem item, bool wide) {
     _listFocus.requestFocus();
     if (wide) {
@@ -766,7 +786,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
         opened: (wide && s.openItem?.key == item.key) || (!wide && s.cursor?.key == item.key),
         accountColor: s.unified && s.accounts.length > 1 && acc != null ? Color(acc.color) : null,
         tint: s.unified && s.searchQuery == null && acc != null ? Color(acc.color) : null,
-        onTap: () => selectionMode ? s.toggleSelect(item) : _open(s, item, wide),
+        onTap: () => selectionMode ? s.toggleSelect(item) : _tap(s, item, wide),
         // Langes Drücken: über MailDraggable (halten = auswählen, halten + ziehen = verschieben)
         onLongPress: null,
         onAvatarTap: () => s.toggleSelect(item),

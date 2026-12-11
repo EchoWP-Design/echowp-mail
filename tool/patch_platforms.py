@@ -505,6 +505,32 @@ def win_window_cpp(t: str) -> str:
 patch(root / "windows/runner/flutter_window.h", win_window_h)
 patch(root / "windows/runner/flutter_window.cpp", win_window_cpp)
 
+# ---------- Windows: Mail im eigenen Fenster (desktop_multi_window) ----------
+# Jedes Zusatzfenster hat eine eigene Flutter-Engine; dort müssen die Plugins (Dateien öffnen,
+# Links, Speichern-Dialog) ebenfalls angemeldet werden.
+def win_multi_window_cpp(t: str) -> str:
+    if "DesktopMultiWindowSetWindowCreatedCallback" in t:
+        return t
+    need(t, '#include "flutter/generated_plugin_registrant.h"', "flutter_window.cpp")
+    need(t, "RegisterPlugins(flutter_controller_->engine());", "flutter_window.cpp")
+    t = t.replace(
+        '#include "flutter/generated_plugin_registrant.h"',
+        '#include "flutter/generated_plugin_registrant.h"\n#include "desktop_multi_window/desktop_multi_window_plugin.h"',
+        1,
+    )
+    return t.replace(
+        "RegisterPlugins(flutter_controller_->engine());",
+        "RegisterPlugins(flutter_controller_->engine());\n"
+        "  DesktopMultiWindowSetWindowCreatedCallback([](void* controller) {\n"
+        "    auto* view_controller = reinterpret_cast<flutter::FlutterViewController*>(controller);\n"
+        "    RegisterPlugins(view_controller->engine());\n"
+        "  });",
+        1,
+    )
+
+
+patch(root / "windows/runner/flutter_window.cpp", win_multi_window_cpp)
+
 # ---------- Windows: Rechtschreibprüfung (ISpellChecker) → Kanal "echowp/spell" ----------
 import shutil
 
