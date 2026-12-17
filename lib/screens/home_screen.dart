@@ -492,21 +492,38 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
       );
     }
 
-    return Scaffold(
-      key: _scaffoldKey,
-      appBar: s.selection.isNotEmpty ? _selectionBar(s) : _normalBar(s),
-      drawer: threePane ? null : const Drawer(child: FolderPane(inDrawer: true)),
-      body: Focus(focusNode: _listFocus, autofocus: true, onKeyEvent: _onListKey, child: body),
-      floatingActionButton: s.accounts.isEmpty || s.selection.isNotEmpty
-          ? null
-          : FloatingActionButton(
-              tooltip: 'Neue E-Mail',
-              onPressed: () => Navigator.push(
-                context,
-                MaterialPageRoute(builder: (_) => ComposeScreen(accountId: s.viewAccountId)),
+    // Zurück-Taste (Android): erst Suche/Auswahl schließen, dann zum vorherigen Ordner,
+    // zuletzt nach „Aktuell“. Erst dort verlässt Zurück die App.
+    return PopScope(
+      canPop: !_searchOpen && s.selection.isEmpty && s.searchQuery == null && !s.canGoBackView,
+      onPopInvokedWithResult: (didPop, _) {
+        if (didPop) return;
+        if (_searchOpen) {
+          setState(() => _searchOpen = false);
+          _searchCtrl.clear();
+          if (s.searchQuery != null) s.clearSearch();
+        } else if (s.selection.isNotEmpty) {
+          s.clearSelection();
+        } else {
+          s.goBackView();
+        }
+      },
+      child: Scaffold(
+        key: _scaffoldKey,
+        appBar: s.selection.isNotEmpty ? _selectionBar(s) : _normalBar(s),
+        drawer: threePane ? null : const Drawer(child: FolderPane(inDrawer: true)),
+        body: Focus(focusNode: _listFocus, autofocus: true, onKeyEvent: _onListKey, child: body),
+        floatingActionButton: s.accounts.isEmpty || s.selection.isNotEmpty
+            ? null
+            : FloatingActionButton(
+                tooltip: 'Neue E-Mail',
+                onPressed: () => Navigator.push(
+                  context,
+                  MaterialPageRoute(builder: (_) => ComposeScreen(accountId: s.viewAccountId)),
+                ),
+                child: const Icon(Icons.edit),
               ),
-              child: const Icon(Icons.edit),
-            ),
+      ),
     );
   }
 

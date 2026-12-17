@@ -553,6 +553,47 @@ void main() {
       expect(s.newFor('a1', 'INBOX'), 1);
     });
 
+    test('Zurück: vorheriger Ordner, dann „Aktuell“, dann App verlassen', () async {
+      SharedPreferences.setMockInitialValues({});
+      FlutterSecureStorage.setMockInitialValues({});
+      final s = AppState()..accounts = [_acc()];
+      s.setView(null);
+      expect(s.canGoBackView, isFalse);
+      s.setView('a1', 'INBOX');
+      s.setView('a1', 'Rechnungen');
+      s.setView('a1', 'Rechnungen'); // derselbe Ordner zählt nicht doppelt
+      expect(s.goBackView(), isTrue);
+      expect((s.viewAccountId, s.viewPath), ('a1', 'INBOX'));
+      expect(s.goBackView(), isTrue);
+      expect(s.unified, isTrue);
+      expect(s.goBackView(), isFalse);
+      // Direkt in einen Ordner (z. B. aus einer Benachrichtigung): Zurück führt nach „Aktuell“
+      s.setView('a1', 'Rechnungen');
+      s.goBackView();
+      s.goBackView();
+      s.viewAccountId = 'a1';
+      expect(s.goBackView(), isTrue);
+      expect(s.unified, isTrue);
+    });
+
+    testWidgets('Zurück-Taste im Ordner öffnet wieder „Aktuell“ statt die App zu schließen', (tester) async {
+      SharedPreferences.setMockInitialValues({});
+      FlutterSecureStorage.setMockInitialValues({});
+      tester.view.physicalSize = const Size(420, 900);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      final s = AppState()..accounts = [_acc()];
+      await tester.pumpWidget(_wrap(s, const HomeScreen()));
+      s.setView('a1', 'Rechnungen');
+      await tester.pump();
+      final nav = tester.state<NavigatorState>(find.byType(Navigator));
+      expect(await nav.maybePop(), isTrue);
+      await tester.pump();
+      expect(s.unified, isTrue);
+      expect(find.text('Aktuell'), findsWidgets);
+      await _drain(tester);
+    });
+
     test('gelesen markieren und löschen zählt herunter', () async {
       SharedPreferences.setMockInitialValues({});
       FlutterSecureStorage.setMockInitialValues({});

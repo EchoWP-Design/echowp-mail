@@ -70,7 +70,7 @@ class _MailWindowScreenState extends State<MailWindowScreen> {
     HardwareKeyboard.instance.addHandler(_key);
     WidgetsBinding.instance.addPostFrameCallback((_) {
       final subj = widget.args.subject.trim();
-      MailWindows.placeOwnWindow('${subj.isEmpty ? '(kein Betreff)' : subj} – EchoWP-Mail');
+      MailWindows.setOwnTitle('${subj.isEmpty ? '(kein Betreff)' : subj} – EchoWP-Mail');
     });
   }
 

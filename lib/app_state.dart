@@ -600,7 +600,46 @@ class AppState extends ChangeNotifier {
     notifyListeners();
   }
 
+  /// Zuvor angesehene Ordner (älteste zuerst) für die Zurück-Taste unter Android.
+  final List<(String?, String)> _viewHistory = [];
+  bool get canGoBackView => _viewHistory.isNotEmpty || !unified;
+
   void setView(String? accountId, [String path = 'INBOX']) {
+    final same = accountId == viewAccountId && (accountId == null || path == viewPath);
+    if (accountId == null) {
+      // „Aktuell“ ist der Anfang – von dort führt Zurück aus der App
+      _viewHistory.clear();
+    } else if (!same) {
+      _viewHistory.remove((viewAccountId, viewPath));
+      _viewHistory.add((viewAccountId, viewPath));
+      if (_viewHistory.length > 20) _viewHistory.removeAt(0);
+    }
+    _showView(accountId, path);
+  }
+
+  /// Zurück-Taste: Suche beenden, sonst zum zuvor geöffneten Ordner, zuletzt „Aktuell“.
+  /// false = nichts mehr zurückzugehen (App darf sich schließen).
+  bool goBackView() {
+    if (searchQuery != null) {
+      clearSearch();
+      return true;
+    }
+    while (_viewHistory.isNotEmpty) {
+      final (id, path) = _viewHistory.removeLast();
+      if (id == null || account(id) != null) {
+        if (id == null) _viewHistory.clear();
+        _showView(id, path);
+        return true;
+      }
+    }
+    if (!unified) {
+      _showView(null);
+      return true;
+    }
+    return false;
+  }
+
+  void _showView(String? accountId, [String path = 'INBOX']) {
     viewAccountId = accountId;
     viewPath = path;
     // Ordner angesehen → seine Mails gelten nicht mehr als „neu“
