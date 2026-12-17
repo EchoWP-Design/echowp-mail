@@ -581,6 +581,30 @@ SINGLE_INSTANCE = """
 """
 
 
+MAIL_WINDOW_PLACE = """
+  // EchoWP: Mail-Fenster gleich beim Anlegen mittig über das Hauptfenster legen, höchstens so groß
+  // wie dieses. Früher verschob/verkleinerte Dart das Fenster nach dem ersten Bild – dann blieb es
+  // weiß, bis ein anderes Fenster angeklickt wurde (nur wenn das Hauptfenster nicht maximiert war).
+  Win32Window::Point mail_origin(origin.x, origin.y);
+  Win32Window::Size mail_size(960, 820);
+  if (mail_window) {
+    HWND main_hwnd = ::FindWindowW(L"FLUTTER_RUNNER_WIN32_WINDOW", L"EchoWP-Mail");
+    RECT r;
+    if (main_hwnd && !::IsIconic(main_hwnd) && ::GetWindowRect(main_hwnd, &r)) {
+      HMONITOR monitor = ::MonitorFromWindow(main_hwnd, MONITOR_DEFAULTTONEAREST);
+      const double scale = FlutterDesktopGetDpiForMonitor(monitor) / 96.0;
+      const LONG mw = r.right - r.left, mh = r.bottom - r.top;
+      const LONG w = (std::max)((std::min)(static_cast<LONG>(960 * scale), mw), static_cast<LONG>(400 * scale));
+      const LONG h = (std::max)((std::min)(static_cast<LONG>(820 * scale), mh), static_cast<LONG>(300 * scale));
+      const LONG x = (std::max)(0L, r.left + (mw - w) / 2);
+      const LONG y = (std::max)(0L, r.top + (mh - h) / 2);
+      mail_origin = Win32Window::Point(static_cast<unsigned int>(x / scale), static_cast<unsigned int>(y / scale));
+      mail_size = Win32Window::Size(static_cast<unsigned int>(w / scale), static_cast<unsigned int>(h / scale));
+    }
+  }
+"""
+
+
 def win_main_single(t: str) -> str:
     if "EchoWP: Läuft das Programm schon" in t:
         return t
@@ -589,11 +613,16 @@ def win_main_single(t: str) -> str:
     create = 'window.Create(L"EchoWP-Mail", origin, size)'
     need(t, create, "main.cpp")
     t = t.replace("  " + anchor, SINGLE_INSTANCE.lstrip("\n") + "\n  " + anchor, 1)
-    # Mail-Fenster: eigener Titel (das Hauptfenster wird über den Titel „EchoWP-Mail“ gefunden), kleiner
+    need(t, "#include <windows.h>", "main.cpp")
+    t = t.replace("#include <windows.h>", "#include <windows.h>\n\n#include <algorithm>", 1)
+    need(t, "  if (!" + create, "main.cpp")
+    t = t.replace("  if (!" + create, MAIL_WINDOW_PLACE.lstrip("\n") + "  if (!" + create, 1)
+    # Mail-Fenster: eigener Titel (das Hauptfenster wird über den Titel „EchoWP-Mail“ gefunden),
+    # Lage und Größe schon beim Anlegen (siehe MAIL_WINDOW_PLACE)
     return t.replace(
         create,
-        'window.Create(mail_window ? L"EchoWP-Mail \\u2013 Mail" : L"EchoWP-Mail", origin,\n'
-        "                     mail_window ? Win32Window::Size(960, 820) : size)",
+        'window.Create(mail_window ? L"EchoWP-Mail \\u2013 Mail" : L"EchoWP-Mail",\n'
+        "                     mail_window ? mail_origin : origin, mail_window ? mail_size : size)",
         1,
     )
 

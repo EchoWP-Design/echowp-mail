@@ -152,28 +152,15 @@ class MailWindows {
     }
   }
 
-  /// Titel setzen und das Fenster über das Hauptfenster legen.
-  static void placeOwnWindow(String title) {
+  /// Titel setzen. Lage und Größe legt schon der Programmstart fest (main.cpp): ein Verschieben
+  /// oder Verkleinern von hier aus ließ das Fenster weiß, solange das Hauptfenster nicht maximiert war.
+  static void setOwnTitle(String title) {
     if (!supported) return;
     final own = _find(mainWindowClass, null, ownProcess: true);
     if (own == 0) return;
     final t = title.toNativeUtf16();
     SetWindowText(own, t);
     calloc.free(t);
-    final main = _find(mainWindowClass, mainWindowTitle, ownProcess: false);
-    if (main == 0) return;
-    final r = calloc<RECT>();
-    final o = calloc<RECT>();
-    try {
-      if (GetWindowRect(main, r) == 0 || GetWindowRect(own, o) == 0) return;
-      final mw = r.ref.right - r.ref.left, mh = r.ref.bottom - r.ref.top;
-      final w = (o.ref.right - o.ref.left).clamp(400, mw < 400 ? 400 : mw);
-      final h = (o.ref.bottom - o.ref.top).clamp(300, mh < 300 ? 300 : mh);
-      SetWindowPos(own, 0, r.ref.left + (mw - w) ~/ 2, r.ref.top + (mh - h) ~/ 2, w, h, SWP_NOZORDER);
-    } finally {
-      calloc.free(r);
-      calloc.free(o);
-    }
   }
 
   /// Schließt das eigene Mail-Fenster (beendet diesen Programmstart).
