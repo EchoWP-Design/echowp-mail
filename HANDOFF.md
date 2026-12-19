@@ -1,3 +1,14 @@
+# Übergabe – 2026-12-19
+
+## 6.6.8 (Zweig `claude/project-thread-70f3w0`)
+- Jans Wunsch: Löschen in der Android-Benachrichtigung muss auch im Eingang gelöscht sein; Löschen im Eingang muss die Benachrichtigung entfernen.
+- Benachrichtigung → Eingang: `PendingActions.pendingDeleteKeys()`; `processPendingActions` blendet vorgemerkte Löschungen sofort aus (`_removing`, null = läuft), nach Erfolg noch 15 s. `notifyActionDone` merkt alle UIDs 15 s in `_removing` vor, damit ein laufender Abruf sie nicht zurückholt.
+- Eingang → Benachrichtigung: nach `_execute` in `removeWithUndo` ruft `Notifier.dismissFor` `getActiveNotifications()` (Payload je Benachrichtigung) ab, einzelne werden entfernt, Sammel-Benachrichtigungen leise verkleinert (`afterRemoval`, `groupTitle`). Gilt auch für Archivieren/Verschieben. Nur Android.
+
+## Offen / nächster Schritt
+1. native-check/CI abwarten, Jan testet am Handy beide Richtungen
+2. Nach Jans Okay mergen → Release 6.6.8
+
 # Übergabe – 2026-12-11 (später)
 
 ## 6.6.6 (Zweig `fix/mail-fenster-absturz`)

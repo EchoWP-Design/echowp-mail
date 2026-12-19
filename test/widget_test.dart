@@ -3241,6 +3241,45 @@ void main() {
       await Future<void>.delayed(const Duration(milliseconds: 50));
     });
 
+    test('in der Benachrichtigung gelöscht → sofort aus dem Eingang, auch bevor der Server fertig ist', () async {
+      SharedPreferences.setMockInitialValues({});
+      FlutterSecureStorage.setMockInitialValues({});
+      await PendingActions.add(NotifyAction.delete, const NotifyPayload('a1', 'INBOX', [2]));
+      await PendingActions.add(NotifyAction.read, const NotifyPayload('a1', 'INBOX', [3]));
+      expect(await PendingActions.pendingDeleteKeys(), {'a1|INBOX|2'});
+      final s = AppState()
+        ..items = [_mail(1), _mail(2), _mail(3)]
+        ..loading = true; // kein Neuladen ohne Konten im Test
+      await s.processPendingActions();
+      expect(s.items.map((i) => i.uid), [1, 3]);
+      // Ein Abruf, der die Mail noch vom Server mitbringt, holt sie nicht zurück
+      expect(s.isRemoving(_mail(2)), isTrue);
+      await Future<void>.delayed(const Duration(milliseconds: 50));
+    });
+
+    test('anderes Isolat hat gelöscht → späterer Abruf bringt die Mail nicht zurück', () async {
+      SharedPreferences.setMockInitialValues({});
+      FlutterSecureStorage.setMockInitialValues({});
+      final s = AppState()..items = [_mail(1)];
+      s.notifyActionDone(NotifyAction.delete, const NotifyPayload('a1', 'INBOX', [7]));
+      expect(s.isRemoving(_mail(7)), isTrue);
+      expect(s.isRemoving(_mail(1)), isFalse);
+      await Future<void>.delayed(const Duration(milliseconds: 50));
+    });
+
+    test('in der App gelöscht → passende Benachrichtigung weg bzw. verkleinert', () {
+      const single = NotifyPayload('a1', 'INBOX', [5]);
+      expect(Notifier.afterRemoval(single, 'a1', 'INBOX', {5})!.uids, isEmpty);
+      expect(Notifier.afterRemoval(single, 'a1', 'INBOX', {6}), isNull);
+      expect(Notifier.afterRemoval(single, 'a2', 'INBOX', {5}), isNull);
+      expect(Notifier.afterRemoval(single, 'a1', 'Spam', {5}), isNull);
+      const group = NotifyPayload('a1', 'INBOX', [1, 2, 3, 4]);
+      expect(Notifier.afterRemoval(group, 'a1', 'INBOX', {2, 9})!.uids, [1, 3, 4]);
+      expect(Notifier.afterRemoval(group, 'a1', 'INBOX', {1, 2, 3, 4})!.uids, isEmpty);
+      expect(Notifier.groupTitle(1), '1 neue E-Mail');
+      expect(Notifier.groupTitle(3), '3 neue E-Mails');
+    });
+
     test('Statusleisten-Symbol ist eine eigene Silhouette, nicht das farbige App-Symbol', () {
       expect(Notifier.statusIcon, 'ic_stat_echowp');
       for (final d in ['mdpi', 'hdpi', 'xhdpi', 'xxhdpi', 'xxxhdpi']) {

@@ -116,6 +116,22 @@ class PendingActions {
 
   static Future<int> count() async => _read(await _prefs()).length;
 
+  /// Mails (Schlüssel „Konto|Ordner|UID“ wie [MailItem.key]), deren Löschen aus einer
+  /// Benachrichtigung vorgemerkt, aber noch nicht erledigt ist. Die App blendet sie aus,
+  /// damit ein Abruf sie nicht kurz wieder in den Eingang holt.
+  static Future<Set<String>> pendingDeleteKeys() async {
+    final out = <String>{};
+    for (final e in _read(await _prefs())) {
+      if (e['x'] != NotifyAction.delete) continue;
+      try {
+        for (final u in e['u'] as List) {
+          out.add('${e['a']}|${e['p']}|${(u as num).toInt()}');
+        }
+      } catch (_) {}
+    }
+    return out;
+  }
+
   /// Auftrag für WorkManager (Android): holt offene Aktionen nach, sobald Netz da ist –
   /// auch wenn der Prozess des Aktions-Isolats inzwischen eingefroren oder beendet wurde.
   static Future<void> scheduleWorker() async {
@@ -283,7 +299,7 @@ class Notifier {
       ];
 
   static Future<void> show(int id, String title, String body,
-      {NotifyPayload? payload, bool single = true}) async {
+      {NotifyPayload? payload, bool single = true, bool silent = false}) async {
     if (!_ready) return;
     try {
       final details = NotificationDetails(
@@ -298,10 +314,49 @@ class Notifier {
           icon: statusIcon,
           color: accent,
           actions: payload == null ? null : actionsFor(single: single),
+          onlyAlertOnce: silent,
+          silent: silent,
         ),
         windows: const WindowsNotificationDetails(),
       );
       await _plugin.show(id, title, body, details, payload: payload?.encode());
+    } catch (_) {}
+  }
+
+  /// Was mit einer angezeigten Benachrichtigung passiert, wenn Mails aus dem Ordner
+  /// verschwunden sind (gelöscht, archiviert, verschoben): null = unberührt lassen,
+  /// leere UID-Liste = entfernen, sonst Sammel-Benachrichtigung mit den übrigen Mails.
+  static NotifyPayload? afterRemoval(NotifyPayload shown, String accountId, String path, Set<int> removed) {
+    if (shown.accountId != accountId || shown.path != path) return null;
+    if (!shown.uids.any(removed.contains)) return null;
+    return NotifyPayload(accountId, path, shown.uids.where((u) => !removed.contains(u)).toList());
+  }
+
+  /// Titel einer Sammel-Benachrichtigung.
+  static String groupTitle(int n) => n == 1 ? '1 neue E-Mail' : '$n neue E-Mails';
+
+  /// Entfernt Benachrichtigungen zu Mails, die in der App gelöscht oder verschoben wurden
+  /// (nur Android). Sammel-Benachrichtigungen werden auf die übrigen Mails verkleinert.
+  static Future<void> dismissFor(String accountId, String path, Iterable<int> uids) async {
+    if (!_ready || !Platform.isAndroid) return;
+    final removed = uids.toSet();
+    if (removed.isEmpty) return;
+    try {
+      final active = await _plugin.getActiveNotifications();
+      for (final n in active) {
+        final id = n.id;
+        final shown = NotifyPayload.decode(n.payload);
+        if (id == null || shown == null) continue;
+        final rest = afterRemoval(shown, accountId, path, removed);
+        if (rest == null) continue;
+        if (rest.uids.isEmpty) {
+          await _plugin.cancel(id);
+        } else {
+          // Sammel-Benachrichtigung leise auf die übrigen Mails verkleinern
+          await show(id, groupTitle(rest.uids.length), n.body ?? '',
+              payload: rest, single: false, silent: true);
+        }
+      }
     } catch (_) {}
   }
 
@@ -312,7 +367,7 @@ class Notifier {
         await show(_id(), n.sender, n.subject, payload: NotifyPayload(a.id, path, [n.uid]));
       }
     } else {
-      await show(_id(), '${news.length} neue E-Mails', a.email,
+      await show(_id(), groupTitle(news.length), a.email,
           payload: NotifyPayload(a.id, path, news.map((n) => n.uid).toList()), single: false);
     }
   }
