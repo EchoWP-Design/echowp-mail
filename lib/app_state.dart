@@ -863,6 +863,10 @@ class AppState extends ChangeNotifier {
       _pendingRemovals.remove(run);
       try {
         await _execute(removed, action, target);
+        // Mail liegt nicht mehr im Ordner → passende Benachrichtigung entfernen
+        for (final g in _group(removed).values) {
+          unawaited(Notifier.dismissFor(g.first.accountId, g.first.folderPath, g.map((i) => i.uid)));
+        }
         for (final acc in removed.map((r) => r.accountId).toSet()) {
           _scheduleCounts(acc);
         }
@@ -1195,6 +1199,12 @@ class AppState extends ChangeNotifier {
     final hit = items.where((i) => i.accountId == p.accountId && i.folderPath == p.path && p.uids.contains(i.uid)).toList();
     if (action == NotifyAction.delete) {
       final keys = hit.map((i) => i.key).toSet();
+      // Auch Mails, die gerade nicht in der Liste stehen: ein laufender Abruf, der noch vor dem
+      // Löschen beim Server war, soll sie nicht zurück in den Eingang holen.
+      final until = DateTime.now().add(const Duration(seconds: 15));
+      for (final u in p.uids) {
+        _removing['${p.accountId}|${p.path}|$u'] = until;
+      }
       for (final i in hit.where((i) => !i.seen)) {
         _adjustUnread(i, -1);
       }
@@ -1216,8 +1226,36 @@ class AppState extends ChangeNotifier {
   /// Vorgemerkte Benachrichtigungs-Aktionen nachholen (App-Start, Rückkehr in die App).
   Future<void> processPendingActions() async {
     if (await PendingActions.count() == 0) return;
-    await PendingActions.process();
+    // In der Benachrichtigung gelöschte Mails sofort aus dem Eingang nehmen – auch wenn der
+    // Server erst gleich (oder später, ohne Netz) erreicht wird.
+    final deleting = await PendingActions.pendingDeleteKeys();
+    _hideDeleting(deleting);
+    final allDone = await PendingActions.process();
+    if (allDone) {
+      final until = DateTime.now().add(const Duration(seconds: 15));
+      for (final k in deleting) {
+        if (_removing.containsKey(k)) _removing[k] = until;
+      }
+    }
     if (!loading) refresh();
+  }
+
+  /// Blendet Mails aus, deren Löschen (aus der Benachrichtigung) noch aussteht.
+  void _hideDeleting(Set<String> keys) {
+    if (keys.isEmpty) return;
+    for (final k in keys) {
+      _removing[k] = null;
+    }
+    final hit = items.where((i) => keys.contains(i.key)).toList();
+    if (hit.isEmpty) return;
+    for (final i in hit.where((i) => !i.seen)) {
+      _adjustUnread(i, -1);
+    }
+    items.removeWhere((i) => keys.contains(i.key));
+    if (openItem != null && keys.contains(openItem!.key)) openItem = null;
+    if (cursor != null && keys.contains(cursor!.key)) cursor = null;
+    selection.removeAll(keys);
+    notifyListeners();
   }
 
   Future<void> handleNotification(NotificationResponse r) async {
