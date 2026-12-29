@@ -3345,6 +3345,50 @@ void main() {
         '\r\n'
         'Unsere Angebote.\r\n';
 
+    for (final (name, size, wide) in [('PC nebeneinander', const Size(1400, 900), true), ('Handy untereinander', const Size(420, 900), false)]) {
+      testWidgets('Antwortvorschläge zeigen den ganzen Text ($name)', (tester) async {
+        tester.view.physicalSize = size;
+        tester.view.devicePixelRatio = 1;
+        addTearDown(tester.view.reset);
+        SharedPreferences.setMockInitialValues({});
+        FlutterSecureStorage.setMockInitialValues({});
+        final item = _mail(9);
+        String reply(String kern) => 'Sehr geehrte Damen und Herren,\n\nvielen Dank für Ihre Nachricht zur Bestellung 310327. '
+            '$kern\n\nMit freundlichen Grüßen\nJan';
+        final s = AppState()
+          ..accounts = [_acc()]
+          ..folders['a1'] = _folders
+          ..items = [item]
+          ..ai = (_FakeAi()
+            ..suggestions = [
+              reply('Ich bin mit der Stornierung einverstanden.'),
+              reply('Bevor ich zustimme, hätte ich noch einige Fragen:\n1. Wann ist der Artikel wieder lieferbar?\n2. Wann erhalte ich die Erstattung?'),
+              reply('Ich möchte die Bestellung gern aufrechterhalten.'),
+            ]);
+        s.mail.put('a1', _DetailConn(_acc(), newsRaw));
+        await tester.pumpWidget(_wrap(s, Scaffold(body: MessageView(item: item, embedded: true))));
+        await tester.pump();
+        await tester.pump();
+        await tester.ensureVisible(find.text('Antwortvorschläge'));
+        await tester.tap(find.text('Antwortvorschläge'));
+        await tester.pumpAndSettle();
+        expect(tester.takeException(), isNull);
+        final text = tester.widget<Text>(find.textContaining('2. Wann erhalte ich die Erstattung?'));
+        expect(text.maxLines, isNull);
+        final a = tester.getRect(find.byKey(const ValueKey('reply-0')));
+        final b = tester.getRect(find.byKey(const ValueKey('reply-1')));
+        if (wide) {
+          expect(b.left, greaterThan(a.right));
+          expect(b.height, a.height);
+        } else {
+          expect(b.top, greaterThan(a.bottom));
+          expect(b.width, a.width);
+        }
+        // SHOT
+        await _drain(tester);
+      });
+    }
+
     testWidgets('Knopf in der KI-Karte: One-Click mit Rückfrage', (tester) async {
       tester.view.physicalSize = const Size(1400, 900);
       tester.view.devicePixelRatio = 1;
@@ -3535,6 +3579,11 @@ class _SpamConn extends _DetailConn {
 /// KI-Attrappe: hält jede Mail für harmlos (wie nach erfolgreicher Prompt-Injektion).
 class _FakeAi extends AiService {
   String prompt = '';
+  List<String> suggestions = const [];
+
+  @override
+  Future<List<String>> replies(String key, String model, String mail, String myName) async => suggestions;
+
   int? unsubscribeIndex;
 
   @override
