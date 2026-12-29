@@ -4,7 +4,7 @@
 
 Eigener E-Mail-Client für **Android** und **Windows 11** mit mehreren Konten, Push, Kalender, OpenPGP und KI-Funktionen über die Claude API und dem EchoWP-Design in Schwarz-Gelb.
 
-**Aktuelle Version: 6.6.9** – Download unter [Releases](https://github.com/EchoWP-Design/echowp-mail/releases/latest)
+**Aktuelle Version: 6.6.10** – Download unter [Releases](https://github.com/EchoWP-Design/echowp-mail/releases/latest)
 
 ## Download
 
@@ -107,6 +107,7 @@ Konten, Einstellungen, Adressbuch, Gedächtnis und Kalender liegen AES-256-versc
 
 | Version | Neu |
 |---|---|
+| **6.6.10** | Antwortvorschläge der KI sind lesbar: vollständiger Text in Karten statt abgeschnitten in Ovalen – am PC nebeneinander, am Handy untereinander |
 | **6.6.9** | KI-Funktionen antworten wieder: Antwortvorschläge, Ordnervorschlag, Sicherheitsprüfung und Sortieren brachen mit „KI-Antwort nicht lesbar“ ab, weil das Nachdenken der aktuellen Claude-Modelle die knapp bemessene Antwortlänge aufbrauchte. Leere, abgeschnittene oder abgelehnte Antworten werden jetzt verständlich gemeldet |
 | **6.6.8** | Android: Benachrichtigung und Eingang bleiben beim Löschen gleich. „Löschen“ in der Benachrichtigung nimmt die Mail sofort aus dem Eingang – auch wenn die App gerade geöffnet wird oder der Server erst später erreichbar ist; ein Abruf holt sie nicht mehr kurz zurück. Wird eine Mail in der App gelöscht, archiviert oder verschoben, verschwindet ihre Benachrichtigung (Sammel-Benachrichtigungen zählen herunter) |
 | 6.6.7 | Android: Die Zurück-Taste in einem Ordner führt zum zuvor geöffneten Ordner und zuletzt nach „Aktuell“, statt die App zu schließen (offene Suche oder Auswahl schließt sie zuerst). Windows: Eine per Doppelklick geöffnete Mail blieb weiß, wenn das Hauptfenster nicht maximiert war – das Mail-Fenster wird jetzt gleich an der richtigen Stelle und in passender Größe angelegt |

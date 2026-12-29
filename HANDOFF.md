@@ -1,3 +1,12 @@
+# Übergabe – 2026-12-29 (später)
+
+## 6.6.10 (Zweig `claude/project-thread-oki5zr`)
+- 6.6.9 ist veröffentlicht, Jan bestätigt: Antwortvorschläge kommen an. Darstellung passte nicht (abgeschnittener Text in Ovalen).
+- `message_screen.dart` `_replyCards`: Karten mit vollständigem Text, ab 800 px Breite nebeneinander, sonst untereinander. Tests in widget_test („Antwortvorschläge zeigen den ganzen Text“).
+
+## Offen / nächster Schritt
+1. Nach Jans Okay mergen → Release 6.6.10
+
 # Übergabe – 2026-12-29
 
 ## 6.6.9 (Zweig `claude/project-thread-oki5zr`)

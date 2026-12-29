@@ -883,19 +883,8 @@ class _MessageViewState extends State<MessageView> {
           if (_replies != null) ...[
             const SizedBox(height: 12),
             Text('Antwortvorschläge – antippen zum Bearbeiten', style: theme.textTheme.labelLarge),
-            const SizedBox(height: 4),
-            for (final r in _replies!)
-              Padding(
-                padding: const EdgeInsets.only(bottom: 6),
-                child: OutlinedButton(
-                  style: OutlinedButton.styleFrom(
-                    alignment: Alignment.centerLeft,
-                    padding: const EdgeInsets.all(10),
-                  ),
-                  onPressed: () => _compose(ComposeMode.reply, text: r),
-                  child: Text(r, maxLines: 4, overflow: TextOverflow.ellipsis),
-                ),
-              ),
+            const SizedBox(height: 6),
+            _replyCards(_replies!),
           ],
           if (_folderSuggestion != null) ...[
             const SizedBox(height: 12),
@@ -916,6 +905,55 @@ class _MessageViewState extends State<MessageView> {
         ]),
       ),
     );
+  }
+
+  /// Antwortvorschläge als Karten mit vollständigem Text: breit nebeneinander, schmal untereinander.
+  Widget _replyCards(List<String> replies) {
+    final theme = Theme.of(context);
+    final cs = theme.colorScheme;
+    Widget card(int i) => Material(
+          key: ValueKey('reply-$i'),
+          color: cs.surface,
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(10),
+            side: BorderSide(color: cs.outlineVariant),
+          ),
+          clipBehavior: Clip.antiAlias,
+          child: InkWell(
+            onTap: () => _compose(ComposeMode.reply, text: replies[i]),
+            child: Padding(
+              padding: const EdgeInsets.all(12),
+              child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                Row(children: [
+                  Expanded(
+                    child: Text('Vorschlag ${i + 1}', style: theme.textTheme.labelLarge?.copyWith(color: cs.primary)),
+                  ),
+                  Icon(Icons.edit_outlined, size: 16, color: cs.primary),
+                ]),
+                const SizedBox(height: 6),
+                Text(replies[i].trim(), style: theme.textTheme.bodyMedium?.copyWith(color: cs.onSurface)),
+              ]),
+            ),
+          ),
+        );
+    return LayoutBuilder(builder: (context, box) {
+      if (box.maxWidth >= 800) {
+        return IntrinsicHeight(
+          child: Row(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+            for (var i = 0; i < replies.length; i++) ...[
+              if (i > 0) const SizedBox(width: 8),
+              Expanded(child: card(i)),
+            ],
+          ]),
+        );
+      }
+      return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        for (var i = 0; i < replies.length; i++) ...[
+          if (i > 0) const SizedBox(height: 8),
+          card(i),
+        ],
+      ]);
+    });
   }
 
   Future<void> _toSpam(AppState s, MailItem item) async {
