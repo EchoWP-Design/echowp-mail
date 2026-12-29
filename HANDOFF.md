@@ -1,3 +1,13 @@
+# Übergabe – 2026-12-29
+
+## 6.6.9 (Zweig `claude/project-thread-oki5zr`)
+- Jan: „die ki-antwort geht nicht“, Meldung „KI-Antwort nicht lesbar.“ Ursache: Die 5.5-Modelle denken standardmäßig nach, das zählt in `max_tokens` (bisher 200–2000) → Antwort leer oder abgeschnitten.
+- `lib/ai_service.dart`: einheitlich `max_tokens` 16000, `output_config.effort: low` nur für Modelle aus `aiModels`; `stop_reason` (refusal, max_tokens) und leere Antworten mit eigener Meldung. Tests: `test/ai_service_test.dart` (nachgebaute API, nicht gegen die echte API geprüft).
+
+## Offen / nächster Schritt
+1. Nach Jans Okay mergen → Release 6.6.9
+2. Jan testet Antwortvorschläge am PC
+
 # Übergabe – 2026-12-19
 
 ## 6.6.8 (Zweig `claude/project-thread-70f3w0`)

@@ -2,6 +2,8 @@ import 'dart:convert';
 
 import 'package:http/http.dart' as http;
 
+import 'models.dart';
+
 class AiException implements Exception {
   final String message;
   AiException(this.message);
@@ -13,12 +15,16 @@ class AiException implements Exception {
 class AiService {
   static const _endpoint = 'https://api.anthropic.com/v1/messages';
 
+  /// Obergrenze je Antwort. Aktuelle Modelle denken vor dem Antworten nach, und dieses Nachdenken
+  /// zählt mit: Bei knappen Grenzen bleibt für die Antwort nichts übrig (leer oder abgeschnitten).
+  /// Abgerechnet wird nur, was wirklich erzeugt wird.
+  static const _maxTokens = 16000;
+
   Future<String> _call({
     required String key,
     required String model,
     required String system,
     required String user,
-    int maxTokens = 1200,
   }) async {
     if (key.trim().isEmpty) {
       throw AiException('Kein Claude-API-Key hinterlegt (Einstellungen → KI).');
@@ -35,7 +41,10 @@ class AiService {
             },
             body: jsonEncode({
               'model': model,
-              'max_tokens': maxTokens,
+              'max_tokens': _maxTokens,
+              // Kurz nachdenken genügt hier. Nur bei den angebotenen Modellen: Ein selbst
+              // eingetragenes Modell kennt die Angabe womöglich nicht und würde ablehnen.
+              if (aiModels.containsKey(model)) 'output_config': {'effort': 'low'},
               'system': system,
               'messages': [
                 {'role': 'user', 'content': user}
@@ -56,24 +65,35 @@ class AiService {
       throw AiException('KI-Fehler (${resp.statusCode}): $msg');
     }
     final data = jsonDecode(body) as Map<String, dynamic>;
-    return (data['content'] as List)
+    switch (data['stop_reason']) {
+      case 'refusal':
+        throw AiException('Die KI hat die Bearbeitung dieser Mail abgelehnt.');
+      case 'max_tokens':
+        throw AiException('KI-Antwort war zu lang und wurde abgeschnitten.');
+    }
+    final text = (data['content'] as List)
         .where((b) => b['type'] == 'text')
         .map((b) => b['text'] as String)
         .join()
         .trim();
+    if (text.isEmpty) throw AiException('Die KI hat keine Antwort geliefert. Bitte erneut versuchen.');
+    return text;
   }
 
   dynamic _json(String text) {
     final start = text.indexOf(RegExp(r'[\[{]'));
     final end = text.lastIndexOf(RegExp(r'[\]}]'));
     if (start < 0 || end < start) throw AiException('KI-Antwort nicht lesbar.');
-    return jsonDecode(text.substring(start, end + 1));
+    try {
+      return jsonDecode(text.substring(start, end + 1));
+    } on FormatException {
+      throw AiException('KI-Antwort nicht lesbar.');
+    }
   }
 
   Future<String> summarize(String key, String model, String mail) => _call(
         key: key,
         model: model,
-        maxTokens: 600,
         system: 'Du fasst E-Mails auf Deutsch zusammen. Antworte mit 2 bis 5 knappen Stichpunkten, '
             'jeder beginnt mit "• ". Nenne Fristen, Termine, Beträge und erforderliche Aktionen ausdrücklich. '
             'Kein Vorwort, kein Fazit.',
@@ -100,7 +120,6 @@ class AiService {
     final out = await _call(
       key: key,
       model: model,
-      maxTokens: 200,
       system: 'Du sortierst E-Mails in Ordner. Wähle aus der Liste den einen Ordner, in den die E-Mail '
           'am besten passt. Passt keiner eindeutig, antworte mit null. '
           'Gib ausschließlich JSON zurück: {"folder": "<exakter Ordnerpfad>"} oder {"folder": null}.',
@@ -117,7 +136,6 @@ class AiService {
     final out = await _call(
       key: key,
       model: model,
-      maxTokens: 2000,
       system: 'Du sortierst E-Mails in vorhandene Ordner. Ordne jede E-Mail (Nummer in eckigen Klammern) '
           'genau einem Ordner aus der Liste zu, oder null, wenn keiner eindeutig passt. '
           'Gib ausschließlich ein JSON-Objekt zurück, z. B. {"0": "Rechnungen", "1": null}.',
@@ -139,7 +157,6 @@ class AiService {
     final out = await _call(
       key: key,
       model: model,
-      maxTokens: 900,
       system: 'Du bist ein E-Mail-Sicherheitsanalyst. Bewerte, ob die E-Mail ein Angriff ist: Phishing '
           '(Abgreifen von Zugangsdaten, Bank-/Kartendaten), Betrug (CEO-Fraud, Rechnungs-/IBAN-Betrug, Vorschussbetrug, '
           'Sextortion, Fake-Gewinne), Schadsoftware (gefährliche Anhänge, Download-Links) oder Absenderfälschung. '
@@ -173,7 +190,6 @@ class AiService {
     final out = await _call(
       key: key,
       model: model,
-      maxTokens: 200,
       system: 'Du findest in einer Newsletter- oder Werbe-E-Mail den Link zum Abbestellen bzw. Abmelden '
           '(z. B. „Abmelden“, „Newsletter abbestellen“, „unsubscribe“, „E-Mail-Einstellungen verwalten“). '
           'Du bekommst nummerierte Links. Wähle nur einen Link, dessen Zweck eindeutig das Abmelden oder die '
@@ -194,7 +210,6 @@ class AiService {
   Future<String> polish(String key, String model, String draft) => _call(
         key: key,
         model: model,
-        maxTokens: 2000,
         system: 'Überarbeite den folgenden E-Mail-Entwurf: korrigiere Rechtschreibung und Grammatik, '
             'formuliere klar und höflich, behalte Inhalt, Sprache, Anrede und Tonfall bei. '
             'Gib ausschließlich den überarbeiteten Text zurück.',
